@@ -1,7 +1,7 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import {
-  LayoutDashboard, ShoppingCart, Package, Users, Building2, GraduationCap,
+  LayoutDashboard, ShoppingCart, Package, Users, Building2,
   DollarSign, Headphones, BarChart3, Settings, LogOut, Bell, Menu, X,
   ChevronRight, Building, TrendingUp, MessageSquare, Zap, Search, HelpCircle,
   Moon, Globe, AlertCircle, CheckCircle2
@@ -23,7 +23,6 @@ const NAV_GROUPS = [
   { label: 'OPERATIONS', items: [
     { to:'/payroll',   icon:Users,           label:'HR & Payroll', module:'payroll' },
     { to:'/rentals',   icon:Building2,       label:'Rentals',      module:'rentals' },
-    { to:'/schools',   icon:GraduationCap,   label:'Schools',      module:'schools' },
   ]},
   { label: 'FINANCE', items: [
     { to:'/finance',   icon:TrendingUp,      label:'Accounting' },

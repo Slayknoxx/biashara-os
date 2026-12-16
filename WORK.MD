@@ -104,6 +104,24 @@ Tested every data-entry form payload against the running API: HR & Payroll, Reta
 - Frontend production build verified with `npm run build` in `frontend/`.
 - All QA requests exercised against `http://localhost:3001/api` with the same payloads the UI sends.
 
+## Phase 6 — Schools Module Removed (Local-Only Branch)
+
+Created the `no-school-module` branch, which removes the Schools module from the application while keeping it intact on `main`.
+
+### Removed from the branch
+- Backend: `backend/src/routes/schools.js`, `backend/src/routes/school.js`, `backend/src/modules/schools/feeReminders.js`.
+- Frontend: `frontend/src/pages/schools/SchoolsPage.jsx`.
+- Prisma schema: `Student`, `FeeStructure` and `FeePayment` models and the `Tenant.students` relation.
+- App wiring: `/api/schools` route mount and the monthly fee-reminder cron in `backend/src/app.js`.
+- Bundles: the **Schools** bundle was removed from `backend/src/lib/bundles.js` (legacy `SCHOOLS` catalog rows are deactivated at startup); legacy plan module lists no longer include `schools`.
+- Revenue/reporting: school fee aggregates and UI cards removed from `dashboard`, `finance`, `expenses`, `Dashboard.jsx` and `FinancePage.jsx`.
+- Notifications: fee balance/receipt SMS templates removed.
+- Frontend routing/navigation: Schools route, sidebar item and trial copy reference removed.
+
+### Local backup
+- The original module files and pre-removal versions of every modified file were copied to `E:\biashara-os-school-module-local\` (outside the repository, not committed or pushed), with a `README.md` explaining the layout and restore steps.
+- The full Schools module also remains available on the `main` branch.
+
 ## Known Limitations / Follow-ups
 
 - Live M-Pesa STK push, rental/school STK and B2C disbursement require real Daraja credentials in `.env` (currently placeholders).

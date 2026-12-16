@@ -149,7 +149,7 @@ export default function Register() {
                 <p className="text-xs text-gray-600 mb-3">Try every module. After the trial, pay only for what you need — one, several, or all bundles in one M-Pesa payment.</p>
                 <ul className="space-y-2.5">
                   {bundles.length === 0 && (
-                    <li className="text-xs text-gray-500">Retail &amp; POS, HR &amp; Payroll, Rentals and Schools are all included.</li>
+                    <li className="text-xs text-gray-500">Retail &amp; POS, HR &amp; Payroll and Rentals are all included.</li>
                   )}
                   {bundles.map(b => (
                     <li key={b.id} className="flex items-start gap-2 text-xs text-gray-700">

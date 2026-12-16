@@ -27,7 +27,6 @@ model Tenant {
   employees         Employee[]
   payrolls          Payroll[]
   properties        Property[]
-  students          Student[]
   invoices          Invoice[]
   smsLogs           SmsLog[]
   customers         Customer[]
@@ -245,59 +244,6 @@ enum LeaseStatus {
   ACTIVE
   EXPIRED
   TERMINATED
-}
-
-model Student {
-  id            String       @id @default(uuid())
-  tenantId      String
-  tenant        Tenant       @relation(fields: [tenantId], references: [id])
-  admNo         String
-  name          String
-  dob           DateTime
-  gender        String
-  guardianName  String
-  guardianPhone String
-  guardianEmail String?
-  class         String
-  stream        String?
-  year          Int
-  isActive      Boolean      @default(true)
-  createdAt     DateTime     @default(now())
-  feePayments   FeePayment[]
-
-  @@unique([tenantId, admNo])
-}
-
-model FeeStructure {
-  id        String   @id @default(uuid())
-  tenantId  String
-  class     String
-  term      Int
-  year      Int
-  tuition   Float
-  lunch     Float    @default(0)
-  activity  Float    @default(0)
-  boarding  Float    @default(0)
-  transport Float    @default(0)
-  uniform   Float    @default(0)
-  pta       Float    @default(0)
-  total     Float
-  createdAt DateTime @default(now())
-}
-
-model FeePayment {
-  id        String   @id @default(uuid())
-  studentId String
-  student   Student  @relation(fields: [studentId], references: [id])
-  term      Int
-  year      Int
-  amount      Float
-  balance     Float
-  mpesaRef    String?
-  paymentMode String   @default("CASH")
-  receiptNo   String
-  smsSent     Boolean  @default(false)
-  paidAt      DateTime @default(now())
 }
 
 model Invoice {

@@ -132,22 +132,21 @@ router.get('/reports/pnl', async (req, res) => {
     const tenantId = tenantOf(req);
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-    const [sales, expensesRaw, payroll, rentPayments, feePayments] = await Promise.all([
+    const [sales, expensesRaw, payroll, rentPayments] = await Promise.all([
       prisma.sale.aggregate({ where: { tenantId, createdAt: { gte: start, lte: end }, status: { in: COMPLETED } }, _sum: { total: true, vatAmount: true }, _count: true }),
       prisma.expense.groupBy({ by: ['category'], where: { tenantId, createdAt: { gte: start, lte: end } }, _sum: { amount: true }, _count: { _all: true } }),
       prisma.payroll.findFirst({ where: { tenantId, month: parseInt(month), year: parseInt(year) } }),
       prisma.rentPayment.aggregate({ where: { paidAt: { gte: start, lte: end }, lease: { unit: { property: { tenantId } } } }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
-      prisma.feePayment.aggregate({ where: { paidAt: { gte: start, lte: end }, student: { tenantId } }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
     ]);
 
     const revenue = {
       retail: sales._sum.total || 0,
       vat: sales._sum.vatAmount || 0,
       rent: rentPayments._sum.amount || 0,
-      fees: feePayments._sum.amount || 0,
+      fees: 0,
     };
-    revenue.total = revenue.retail + revenue.rent + revenue.fees;
-    revenue.netRevenue = revenue.retail - revenue.vat + revenue.rent + revenue.fees;
+    revenue.total = revenue.retail + revenue.rent;
+    revenue.netRevenue = revenue.retail - revenue.vat + revenue.rent;
 
     const expBreakdown = {};
     let totalOpex = 0;
@@ -168,7 +167,7 @@ router.get('/reports/pnl', async (req, res) => {
         grossProfit, netProfit,
         grossMargin: revenue.netRevenue > 0 ? parseFloat((grossProfit / revenue.netRevenue * 100).toFixed(1)) : 0,
         netMargin: revenue.netRevenue > 0 ? parseFloat((netProfit / revenue.netRevenue * 100).toFixed(1)) : 0,
-        transactions: { sales: sales._count || 0, rent: rentPayments._count || 0, fees: feePayments._count || 0 }
+        transactions: { sales: sales._count || 0, rent: rentPayments._count || 0, fees: 0 }
       }
     });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }

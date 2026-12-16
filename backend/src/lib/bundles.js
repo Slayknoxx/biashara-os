@@ -28,14 +28,6 @@ const BUNDLE_CATALOG = [
     price: 1500,
     modules: ['rentals'],
     sortOrder: 3
-  },
-  {
-    key: 'SCHOOLS',
-    name: 'Schools',
-    description: 'Student records, fee invoicing and term fee reminders.',
-    price: 3000,
-    modules: ['schools'],
-    sortOrder: 4
   }
 ];
 
@@ -43,7 +35,7 @@ const BUNDLE_CATALOG = [
 const LEGACY_PLAN_BUNDLES = {
   STARTER: ['RETAIL'],
   BUSINESS: ['RETAIL', 'PAYROLL', 'RENTALS'],
-  ENTERPRISE: ['RETAIL', 'PAYROLL', 'RENTALS', 'SCHOOLS']
+  ENTERPRISE: ['RETAIL', 'PAYROLL', 'RENTALS']
 };
 
 // Subscribers picking this many bundles or more in one checkout get the discount.
@@ -73,6 +65,8 @@ async function ensureBundleCatalog() {
           throw err;
         });
       }
+      // Schools module was removed on this branch; hide its legacy catalog entry.
+      await prisma.bundle.updateMany({ where: { key: 'SCHOOLS' }, data: { isActive: false } });
     })();
   }
   return catalogReady;
@@ -88,7 +82,7 @@ function priceBundles(bundles) {
 // Keep Tenant.plan / Subscription.plan meaningful for the legacy badge/UI.
 function deriveLegacyPlan(bundleKeys) {
   const count = new Set(bundleKeys).size;
-  if (count >= 4) return 'ENTERPRISE';
+  if (count >= 3) return 'ENTERPRISE';
   if (count >= 2) return 'BUSINESS';
   return 'STARTER';
 }
@@ -173,7 +167,7 @@ function computeAccess(sub) {
   const daysLeft = Math.max(0, Math.ceil((periodEnd - now) / 86400000));
   const isExpired = daysLeft === 0 && sub.status !== 'ACTIVE';
   const hasAccess = sub.status === 'ACTIVE' || (sub.status === 'TRIAL' && !isExpired);
-  const bundles = sub.bundles.map(sb => sb.bundle);
+  const bundles = sub.bundles.filter(sb => sb.bundle.isActive !== false).map(sb => sb.bundle);
   const modules = hasAccess ? [...new Set(bundles.flatMap(b => b.modules || []))] : [];
   return { daysLeft, isExpired, hasAccess, modules, bundles };
 }

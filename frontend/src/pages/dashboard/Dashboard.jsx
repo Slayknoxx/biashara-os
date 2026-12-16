@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   TrendingUp, TrendingDown, ShoppingCart, Users, Package, Building2, DollarSign,
   AlertTriangle, Clock, ArrowRight, RefreshCw, Zap, CheckCircle2, Smartphone,
-  ChevronRight, BarChart2, Activity, Target, MessageSquare, GraduationCap, Calendar
+  ChevronRight, BarChart2, Activity, Target, MessageSquare, Calendar
 } from 'lucide-react'
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import api from '../../lib/api'
@@ -88,7 +88,6 @@ export default function Dashboard() {
   const revSplit = [
     { name:'Retail',  value: d?.revenue?.sales||0,   fill:'#2563eb' },
     { name:'Rent',    value: d?.revenue?.rent||0,    fill:'#10b981' },
-    { name:'Schools', value: d?.revenue?.fees||0,    fill:'#8b5cf6' },
   ].filter(x=>x.value>0)
  
   const kpis = [
@@ -306,11 +305,10 @@ export default function Dashboard() {
       </div>
  
       {/* ── Module Revenue Strip ── */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
         {[
           {l:'Retail Revenue',   v:d?.revenue?.sales||0,  t:d?.transactions?.sales||0,  icon:ShoppingCart, c:'border-l-blue-500',   to:'/retail'},
           {l:'Rental Income',    v:d?.revenue?.rent||0,   t:d?.transactions?.rent||0,   icon:Building2,    c:'border-l-emerald-500', to:'/rentals'},
-          {l:'School Fees',      v:d?.revenue?.fees||0,   t:d?.transactions?.fees||0,   icon:GraduationCap,c:'border-l-purple-500',  to:'/schools'},
           {l:'SMS Sent',         v:d?.smsThisMonth||0,    t:null,                        icon:MessageSquare,c:'border-l-amber-500',   to:'/settings'},
         ].map(({l,v,t,icon:Icon,c,to})=>(
           <div key={l} onClick={()=>navigate(to)} className={`card cursor-pointer hover:shadow-md transition-all p-4 border-l-4 ${c}`}>

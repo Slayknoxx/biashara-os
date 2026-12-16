@@ -173,7 +173,7 @@ function PnLReport() {
             {/* Revenue */}
             <div>
               <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">REVENUE</p>
-              {[['Retail Sales',data.revenue.retail],['Rental Income',data.revenue.rent],['School Fees',data.revenue.fees]].filter(([,v])=>v>0).map(([l,v])=>(
+              {[['Retail Sales',data.revenue.retail],['Rental Income',data.revenue.rent]].filter(([,v])=>v>0).map(([l,v])=>(
                 <div key={l} className="flex justify-between py-2 border-b border-gray-50 text-sm"><span className="text-gray-600 pl-4">{l}</span><span className="font-medium text-gray-900">{formatKESFull(v)}</span></div>
               ))}
               <div className="flex justify-between py-2.5 font-bold text-sm border-b-2 border-gray-200 mt-1">

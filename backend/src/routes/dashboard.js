@@ -17,15 +17,13 @@ router.get('/', async (req, res) => {
     const currentMonth = now.getMonth() + 1;
 
     const [
-      sales, lastSales, rent, fees, lastRent, lastFees, sms, payroll,
+      sales, lastSales, rent, lastRent, sms, payroll,
       receivables, overdueReceivables, customersCount, newLeads, products
     ] = await Promise.all([
       prisma.sale.aggregate({ where: { tenantId, createdAt: { gte: monthStart }, status: { in: COMPLETED } }, _sum: { total: true }, _count: true }),
       prisma.sale.aggregate({ where: { tenantId, createdAt: { gte: lastMonthStart, lt: monthStart }, status: { in: COMPLETED } }, _sum: { total: true }, _count: true }),
       prisma.rentPayment.aggregate({ where: { lease: { unit: { property: { tenantId } } }, year: currentYear, month: currentMonth }, _sum: { amount: true }, _count: true }),
-      prisma.feePayment.aggregate({ where: { student: { tenantId }, paidAt: { gte: monthStart } }, _sum: { amount: true }, _count: true }),
       prisma.rentPayment.aggregate({ where: { lease: { unit: { property: { tenantId } } }, year: lastMonthDate.getFullYear(), month: lastMonthDate.getMonth() + 1 }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
-      prisma.feePayment.aggregate({ where: { student: { tenantId }, paidAt: { gte: lastMonthStart, lt: monthStart } }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
       prisma.smsLog.count({ where: { tenantId, createdAt: { gte: monthStart } } }),
       prisma.payroll.findFirst({ where: { tenantId, month: currentMonth, year: currentYear } }),
       prisma.creditSale.aggregate({ where: { tenantId, status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } }, _sum: { balance: true }, _count: true }).catch(() => ({ _sum: { balance: 0 }, _count: 0 })),
@@ -37,12 +35,11 @@ router.get('/', async (req, res) => {
 
     const salesTotal = sales._sum.total || 0;
     const rentTotal = rent._sum.amount || 0;
-    const feesTotal = fees._sum.amount || 0;
-    const total = salesTotal + rentTotal + feesTotal;
+    const feesTotal = 0;
+    const total = salesTotal + rentTotal;
     const lastSalesTotal = lastSales._sum.total || 0;
     const lastRentTotal = lastRent._sum.amount || 0;
-    const lastFeesTotal = lastFees._sum.amount || 0;
-    const lastMonth = lastSalesTotal + lastRentTotal + lastFeesTotal;
+    const lastMonth = lastSalesTotal + lastRentTotal;
     const growth = lastMonth > 0
       ? Math.round(((total - lastMonth) / lastMonth) * 100)
       : (total > 0 ? 100 : 0);
@@ -67,7 +64,7 @@ router.get('/', async (req, res) => {
         transactions: {
           sales: sales._count || 0,
           rent: rent._count || 0,
-          fees: fees._count || 0
+          fees: 0
         },
         receivables: {
           total: receivables._sum.balance || 0,

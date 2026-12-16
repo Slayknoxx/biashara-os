@@ -42,22 +42,21 @@ router.get('/reports/pnl', async (req, res) => {
   const m = parseInt(month) - 1, y = parseInt(year);
   const start = new Date(y, m, 1), end = new Date(y, m + 1, 0, 23, 59, 59);
 
-  const [salesRevenue, rentRevenue, feeRevenue, totalExpenses, payrollCost, creditCollected] = await Promise.all([
+  const [salesRevenue, rentRevenue, totalExpenses, payrollCost, creditCollected] = await Promise.all([
     prisma.sale.aggregate({ where: { tenantId, createdAt: { gte: start, lte: end } }, _sum: { total: true } }),
     prisma.rentPayment.aggregate({ where: { lease: { unit: { property: { tenantId } } }, paidAt: { gte: start, lte: end } }, _sum: { amount: true } }),
-    prisma.feePayment.aggregate({ where: { student: { tenantId }, paidAt: { gte: start, lte: end } }, _sum: { amount: true } }),
     prisma.expense.aggregate({ where: { tenantId, createdAt: { gte: start, lte: end } }, _sum: { amount: true } }),
     prisma.payroll.findFirst({ where: { tenantId, month: parseInt(month), year: parseInt(year) } }),
     prisma.creditPayment.aggregate({ where: { creditSale: { tenantId }, paidAt: { gte: start, lte: end } }, _sum: { amount: true } })
   ]);
 
-  const totalRevenue = (salesRevenue._sum.total||0) + (rentRevenue._sum.amount||0) + (feeRevenue._sum.amount||0);
+  const totalRevenue = (salesRevenue._sum.total||0) + (rentRevenue._sum.amount||0);
   const totalCosts = (totalExpenses._sum.amount||0) + (payrollCost?.totalNet||0);
   const grossProfit = totalRevenue - (payrollCost?.totalNet||0);
   const netProfit = totalRevenue - totalCosts;
 
   res.json({ success: true, data: {
-    revenue: { sales: salesRevenue._sum.total||0, rent: rentRevenue._sum.amount||0, fees: feeRevenue._sum.amount||0, credit: creditCollected._sum.amount||0, total: totalRevenue },
+    revenue: { sales: salesRevenue._sum.total||0, rent: rentRevenue._sum.amount||0, fees: 0, credit: creditCollected._sum.amount||0, total: totalRevenue },
     costs: { expenses: totalExpenses._sum.amount||0, payroll: payrollCost?.totalNet||0, total: totalCosts },
     grossProfit, netProfit,
     profitMargin: totalRevenue > 0 ? parseFloat(((netProfit/totalRevenue)*100).toFixed(1)) : 0

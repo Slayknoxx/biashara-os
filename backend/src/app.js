@@ -62,7 +62,6 @@ app.use('/api/bundles', require('./routes/bundles'));
 app.use('/api/crm', authenticate, require('./routes/crm'));
 app.use('/api/inventory', authenticate, require('./routes/inventory'));
 app.use('/api/rentals', authenticate, requireModule('rentals'), require('./routes/rentals'));
-app.use('/api/schools', authenticate, requireModule('schools'), require('./routes/schools'));
 app.use('/api/finance', authenticate, require('./routes/finance'));
 app.use('/api/retail', authenticate, requireModule('retail'), require('./routes/retail'));
 app.use('/api/payroll', authenticate, requireModule('payroll'), require('./routes/payroll'));
@@ -87,11 +86,6 @@ app.use(errorHandler);
 cron.schedule('0 9 25 * *', () => {
   logger.info('Running rent reminders');
   require('./modules/rentals/rentReminders').sendRentReminders();
-});
-
-cron.schedule('0 8 1 * *', () => {
-  logger.info('Running fee reminders');
-  require('./modules/schools/feeReminders').sendFeeReminders();
 });
 
 // ====================== START SERVER ======================

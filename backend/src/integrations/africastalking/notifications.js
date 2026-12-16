@@ -44,8 +44,6 @@ const templates = {
   payslip: (name, net, month, year, ref) => `Dear ${name}, your salary for ${month}/${year} of KES ${Number(net).toLocaleString()} has been processed. Ref: ${ref}. BiasharaOS`,
   rentReminder: (name, unit, amount, due) => `Dear ${name}, rent for ${unit} of KES ${Number(amount).toLocaleString()} is due on ${due}. Pay via M-Pesa: ${process.env.MPESA_SHORTCODE}. BiasharaOS`,
   rentReceipt: (name, amount, month, ref) => `Dear ${name}, rent of KES ${Number(amount).toLocaleString()} for ${month} received. Ref: ${ref}. Thank you! BiasharaOS`,
-  feeBalance: (guardian, student, balance, term, year) => `Dear ${guardian}, ${student}'s fee balance Term ${term}/${year} is KES ${Number(balance).toLocaleString()}. Pay via M-Pesa: ${process.env.MPESA_SHORTCODE}. BiasharaOS`,
-  feeReceipt: (guardian, student, amount, ref, balance) => `Dear ${guardian}, KES ${Number(amount).toLocaleString()} for ${student} received. Ref: ${ref}. Balance: KES ${Number(balance).toLocaleString()}. BiasharaOS`,
   saleReceipt: (name, total, receiptNo, items) => `Thank you ${name}! Receipt: ${receiptNo}. Total: KES ${Number(total).toLocaleString()} (${items} item(s)). BiasharaOS`,
   invoiceDue: (client, invoiceNo, amount, due) => `Dear ${client}, Invoice ${invoiceNo} for KES ${Number(amount).toLocaleString()} is due on ${due}. BiasharaOS`
 };

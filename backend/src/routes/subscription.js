@@ -16,7 +16,7 @@ const {
 const PLANS = {
   STARTER:    { price: 2500, name: 'Starter',    modules: ['retail'] },
   BUSINESS:   { price: 5500, name: 'Business',   modules: ['retail','payroll','rentals'] },
-  ENTERPRISE: { price: 12000, name: 'Enterprise', modules: ['retail','payroll','rentals','schools'] }
+  ENTERPRISE: { price: 12000, name: 'Enterprise', modules: ['retail','payroll','rentals'] }
 };
 
 router.get('/status', async (req, res) => {
@@ -27,7 +27,7 @@ router.get('/status', async (req, res) => {
       success: true,
       data: {
         ...sub,
-        bundles: sub.bundles.map(serializeSubscriptionBundle),
+        bundles: sub.bundles.filter(sb => sb.bundle.isActive !== false).map(serializeSubscriptionBundle),
         daysLeft: access.daysLeft,
         planDetails: PLANS[sub.plan],
         isExpired: access.isExpired,

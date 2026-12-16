@@ -8,7 +8,6 @@ import RetailPage from './pages/retail/RetailPage'
 import InventoryPage from './pages/inventory/InventoryPage'
 import PayrollPage from './pages/payroll/PayrollPage'
 import RentalsPage from './pages/rentals/RentalsPage'
-import SchoolsPage from './pages/schools/SchoolsPage'
 import FinancePage from './pages/finance/FinancePage'
 import CRMPage from './pages/crm/CRMPage'
 import ReportsPage from './pages/reports/ReportsPage'
@@ -30,7 +29,6 @@ export default function App() {
         <Route path="inventory/*" element={<InventoryPage />} />
         <Route path="payroll/*"   element={<PayrollPage />} />
         <Route path="rentals/*"   element={<RentalsPage />} />
-        <Route path="schools/*"   element={<SchoolsPage />} />
         <Route path="finance/*"   element={<FinancePage />} />
         <Route path="crm/*"       element={<CRMPage />} />
         <Route path="reports/*"   element={<ReportsPage />} />
