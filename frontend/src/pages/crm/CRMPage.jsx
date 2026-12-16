@@ -25,7 +25,7 @@ function Customers() {
   const [form,setForm]   = useState({name:'',phone:'',email:'',customerType:'RETAIL',county:'Nairobi',creditLimit:'0'})
  
   const load = async () => { setL(true); try{ const r=await api.get('/crm/customers'); setC(r.data||[]) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()
@@ -90,7 +90,7 @@ function Leads() {
   const [form,setForm]   = useState({title:'',source:'DIRECT',status:'NEW',priority:'MEDIUM',value:'',description:''})
  
   const load = async () => { setL(true); try{ const r=await api.get('/crm/leads'); setLeads(r.data||[]) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()

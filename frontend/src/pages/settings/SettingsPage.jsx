@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Settings, Building, Plug, CreditCard, Shield, ChevronRight } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Settings, Building, Plug, CreditCard, Shield, ChevronRight, Check, Loader2, Info } from 'lucide-react'
 import { useAuthStore } from '../../lib/store'
 import api from '../../lib/api'
 import toast from 'react-hot-toast'
@@ -10,25 +11,99 @@ const TABS = [
   {k:'billing',  l:'Billing & Plan',   icon:CreditCard},
   {k:'security', l:'Security',         icon:Shield},
 ]
+
+const fmtKES = (n) => Number(n || 0).toLocaleString()
  
 export default function SettingsPage() {
-  const [tab,setTab]    = useState('profile')
-  const { tenant,user } = useAuthStore()
+  const [searchParams] = useSearchParams()
+  const [tab,setTab]    = useState(searchParams.get('tab') || 'profile')
+  const { tenant,user, updateTenant, setAccess } = useAuthStore()
   const [form,setForm]  = useState({name:tenant?.name||'',phone:tenant?.phone||'',email:tenant?.email||'',kraPin:tenant?.kraPin||'',address:tenant?.address||''})
   const [saving,setSave]= useState(false)
+
+  // Billing state
+  const [catalog, setCatalog] = useState([])
+  const [sub, setSub] = useState(null)
+  const [billingLoading, setBillingLoading] = useState(true)
+  const [billingError, setBillingError] = useState('')
+  const [selected, setSelected] = useState([])
+  const [phone, setPhone] = useState(tenant?.phone || '')
+  const [paying, setPaying] = useState(false)
  
   const save = async (e) => {
     e.preventDefault(); setSave(true)
-    try { toast.success('Profile updated') } catch{}
-    finally { setSave(false) }
+    try {
+      const res = await api.patch('/auth/profile', form)
+      if (res.data) {
+        updateTenant(res.data)
+        setForm({ name: res.data.name || '', phone: res.data.phone || '', email: res.data.email || '', kraPin: res.data.kraPin || '', address: res.data.address || '' })
+      }
+      toast.success('Profile updated')
+    } catch (err) {
+      toast.error(err.error || err.message || 'Could not update profile')
+    } finally { setSave(false) }
   }
+
+  const loadBilling = async () => {
+    setBillingLoading(true); setBillingError('')
+    try {
+      const [catRes, statusRes] = await Promise.all([
+        api.get('/bundles'),
+        api.get('/subscription/status')
+      ])
+      const list = catRes.data || []
+      const s = statusRes.data || null
+      setCatalog(list)
+      setSub(s)
+      setSelected(((s && s.bundles) || []).map(b => b.id))
+      if (s) {
+        setAccess({ modules: s.modules || [], bundles: s.bundles || [], status: s.status, daysLeft: s.daysLeft, isExpired: s.isExpired })
+        if (!phone && tenant?.phone) setPhone(tenant.phone)
+      }
+    } catch (err) {
+      setBillingError(err.error || err.message || 'Failed to load billing information')
+    } finally {
+      setBillingLoading(false)
+    }
+  }
+
+  useEffect(() => { loadBilling() }, [])
  
-  const PLAN_FEATS = {
+  const PAY_FEATS = {
     STARTER: {price:'KES 2,500/mo', features:['Retail & POS','Up to 5 users','M-Pesa Payments','Email support']},
     BUSINESS:{price:'KES 5,500/mo', features:['Any 3 modules','Up to 20 users','M-Pesa + eTIMS','Priority support']},
     ENTERPRISE:{price:'KES 12,000/mo',features:['All modules','Unlimited users','All integrations','Dedicated support','SLA 99.9%']},
   }
-  const plan = PLAN_FEATS[tenant?.plan||'STARTER']
+  const plan = PAY_FEATS[tenant?.plan||'STARTER']
+
+  const discountRule = (sub && sub.discount) || { minBundles: 3, rate: 0.10 }
+  const selectedBundles = catalog.filter(b => selected.includes(b.id))
+  const subtotal = selectedBundles.reduce((sum, b) => sum + b.price, 0)
+  const discountRate = selectedBundles.length >= (discountRule.minBundles || 3) ? (discountRule.rate || 0.1) : 0
+  const discount = Math.round(subtotal * discountRate)
+  const total = subtotal - discount
+  const activeIds = new Set(((sub && sub.bundles) || []).map(b => b.id))
+
+  const toggleBundle = (id) => {
+    setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
+  const pay = async (e) => {
+    e.preventDefault()
+    if (selected.length === 0) return toast.error('Select at least one bundle')
+    if (!phone.trim()) return toast.error('Enter your M-Pesa phone number')
+    setPaying(true)
+    try {
+      const res = await api.post('/subscription/pay', { bundleIds: selected, phone: phone.trim() })
+      toast.success(`M-Pesa prompt sent for KES ${fmtKES(res.amount)}. Enter your PIN to complete.`)
+      if (res.plan && tenant) updateTenant({ ...tenant, plan: res.plan })
+      await loadBilling()
+    } catch (err) {
+      toast.error(err.error || err.message || 'Could not start M-Pesa payment')
+    } finally {
+      setPaying(false)
+    }
+  }
  
   return (
     <div>
@@ -89,23 +164,133 @@ export default function SettingsPage() {
  
           {tab==='billing'&&(
             <div className="space-y-4">
+              {/* Current subscription */}
               <div className="rounded-2xl p-6 text-white" style={{background:'linear-gradient(135deg,#0f172a,#1e3a5f)'}}>
-                <p className="text-slate-400 text-sm">Current Plan</p>
-                <p className="text-3xl font-bold mt-1">{tenant?.plan||'STARTER'}</p>
-                <p className="text-xl text-blue-300 mt-1">{plan.price}</p>
-                <ul className="mt-3 space-y-1">
-                  {plan.features.map(f=><li key={f} className="text-xs text-slate-300 flex items-center gap-2"><span className="text-emerald-400">✓</span>{f}</li>)}
-                </ul>
-              </div>
-              <div className="grid grid-cols-3 gap-4">
-                {Object.entries(PLAN_FEATS).map(([k,v])=>(
-                  <div key={k} className={"card p-4 text-center "+(k===tenant?.plan?'ring-2 ring-blue-500':'')}>
-                    <p className="font-bold text-gray-900">{k}</p>
-                    <p className="text-blue-600 font-semibold text-sm mt-1">{v.price}</p>
-                    {k!==tenant?.plan?<button className="btn-primary btn-sm w-full mt-3">Upgrade</button>:<p className="text-xs text-emerald-600 font-semibold mt-3">Current Plan</p>}
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-slate-400 text-sm">Current Subscription</p>
+                    <p className="text-3xl font-bold mt-1">
+                      {sub ? (sub.status === 'TRIAL' ? 'Free Trial' : sub.status === 'ACTIVE' ? 'Active' : sub.status) : (tenant?.plan || 'STARTER')}
+                    </p>
+                    {sub && (
+                      <p className="text-sm text-blue-300 mt-1">
+                        {sub.status === 'TRIAL'
+                          ? `${sub.daysLeft} day${sub.daysLeft === 1 ? '' : 's'} left · all bundles included`
+                          : `Renews ${new Date(sub.currentPeriodEnd).toLocaleDateString()} · ${sub.daysLeft} day${sub.daysLeft === 1 ? '' : 's'} left`}
+                      </p>
+                    )}
+                    {!sub && <p className="text-xl text-blue-300 mt-1">{plan.price}</p>}
                   </div>
-                ))}
+                  {sub && (
+                    <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${sub.status === 'ACTIVE' ? 'bg-emerald-500/20 text-emerald-300' : sub.status === 'TRIAL' ? 'bg-blue-500/20 text-blue-200' : 'bg-amber-500/20 text-amber-200'}`}>
+                      {sub.status}
+                    </span>
+                  )}
+                </div>
+                {sub && (sub.bundles || []).length > 0 && (
+                  <div className="mt-4">
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-2">Included bundles</p>
+                    <div className="flex flex-wrap gap-2">
+                      {sub.bundles.map(b => (
+                        <span key={b.id} className="text-xs font-medium px-2.5 py-1 rounded-full bg-white/10 text-slate-200">✓ {b.name}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {sub && sub.status === 'TRIAL' && !sub.isExpired && (
+                  <div className="mt-4 flex items-start gap-2 rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
+                    <Info size={14} className="mt-0.5 flex-shrink-0 text-blue-300" />
+                    <span>You can subscribe any time during your trial. Pick your bundles below — your paid month starts the day you pay and replaces the trial.</span>
+                  </div>
+                )}
+                {sub && sub.isExpired && (
+                  <p className="mt-4 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                    Your {sub.status === 'TRIAL' ? 'trial' : 'subscription'} has expired. Select the bundles you want below to reactivate access.
+                  </p>
+                )}
               </div>
+
+              {billingError && (
+                <div className="card p-4 flex items-center justify-between gap-3">
+                  <p className="text-sm text-red-600">{billingError}</p>
+                  <button onClick={loadBilling} className="btn-secondary btn-sm">Retry</button>
+                </div>
+              )}
+
+              {/* Bundle picker */}
+              <form onSubmit={pay} className="card p-6 space-y-4">
+                <div>
+                  <h3 className="section-title">Choose your bundles</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">Pick one, several, or all bundles. You pay once with M-Pesa for everything selected.</p>
+                </div>
+
+                {billingLoading && catalog.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-gray-400 text-sm">
+                    <Loader2 size={16} className="animate-spin" /> Loading bundles...
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {catalog.map(b => {
+                      const on = selected.includes(b.id)
+                      return (
+                        <button type="button" key={b.id} onClick={() => toggleBundle(b.id)}
+                          className={'text-left rounded-xl border-2 p-4 transition-all ' + (on ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300')}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-gray-900 text-sm">{b.name}</p>
+                              {b.description && <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{b.description}</p>}
+                            </div>
+                            <span className={'w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ' + (on ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-300 bg-white')}>
+                              {on && <Check size={12} />}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-3">
+                            <p className="text-sm font-bold text-gray-900">KES {fmtKES(b.price)}<span className="text-xs font-normal text-gray-500">/mo</span></p>
+                            {activeIds.has(b.id) && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Active</span>}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* Summary */}
+                <div className="rounded-xl bg-gray-50 p-4 space-y-1.5 text-sm">
+                  <div className="flex justify-between text-gray-600">
+                    <span>Subtotal ({selectedBundles.length} bundle{selectedBundles.length === 1 ? '' : 's'})</span>
+                    <span>KES {fmtKES(subtotal)}</span>
+                  </div>
+                  {discount > 0 && (
+                    <div className="flex justify-between text-emerald-600 font-medium">
+                      <span>Multi-bundle discount ({Math.round(discountRate * 100)}% off)</span>
+                      <span>− KES {fmtKES(discount)}</span>
+                    </div>
+                  )}
+                  {discount === 0 && subtotal > 0 && (
+                    <p className="text-xs text-gray-400">Pick {discountRule.minBundles}+ bundles in one checkout to save {Math.round((discountRule.rate || 0.1) * 100)}%.</p>
+                  )}
+                  <div className="flex justify-between pt-2 border-t border-gray-200 text-base font-bold text-gray-900">
+                    <span>Total / month</span>
+                    <span>KES {fmtKES(total)}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div>
+                    <label className="label">M-Pesa phone number</label>
+                    <input className="input" placeholder="0712345678" value={phone} onChange={e => setPhone(e.target.value)} />
+                  </div>
+                  <button type="submit" disabled={paying || selected.length === 0 || !phone.trim()}
+                    className="btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+                    {paying
+                      ? <><Loader2 size={15} className="animate-spin" /> Sending M-Pesa request...</>
+                      : `${sub?.status === 'TRIAL' && !sub?.isExpired ? 'Subscribe now' : 'Pay'} · KES ${fmtKES(total)} with M-Pesa`}
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-400">
+                  Prices are in KES per month. Buying {discountRule.minBundles}+ bundles gives {Math.round((discountRule.rate || 0.1) * 100)}% off, applied automatically at checkout. Your selection replaces the current month&apos;s bundles.
+                </p>
+              </form>
             </div>
           )}
  

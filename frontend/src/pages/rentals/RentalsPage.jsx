@@ -94,7 +94,7 @@ function Properties() {
  
   const load = async () => { setL(true); try{const r=await api.get('/rentals/properties');setProps(r.data||[])}catch{} finally{setL(false)} }
   const loadUnits = async (id) => { try{const r=await api.get('/rentals/properties/'+id+'/units');setUnits(r.data||[])}catch{} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const saveProperty = async (e) => {
     e.preventDefault()
@@ -387,7 +387,7 @@ function Defaulters() {
   const [sending,setSend]  = useState(false)
  
   const load = async () => { setL(true); try{ const r=await api.get('/rentals/defaulters'); setData(r) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const sendReminders = async () => {
     setSend(true)

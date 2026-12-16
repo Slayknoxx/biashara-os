@@ -30,7 +30,7 @@ export default function ReportsPage() {
     try { const mod = MODULES.find(m=>m.l===module); if(mod){ const r=await mod.fetch(); setData(r.data) } }
     catch{} finally{setL(false)}
   }
-  useEffect(()=>load(),[module,period])
+  useEffect(()=>{ load() },[module,period])
  
   return (
     <div>

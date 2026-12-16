@@ -43,7 +43,7 @@ function Expenses() {
     } catch{}
     finally{setL(false)}
   }
-  useEffect(()=>load(),[catFilter])
+  useEffect(()=>{ load() },[catFilter])
  
   const save = async (e) => {
     e.preventDefault()
@@ -146,7 +146,7 @@ function PnLReport() {
     try { const r=await api.get('/finance/reports/pnl?month='+period.month+'&year='+period.year); setData(r.data) }
     catch{} finally{setL(false)}
   }
-  useEffect(()=>load(),[period])
+  useEffect(()=>{ load() },[period])
  
   return (
     <div className="space-y-4 max-w-2xl">
@@ -228,7 +228,7 @@ function VATReturn() {
     try { const r=await api.get('/finance/reports/vat?month='+period.month+'&year='+period.year); setData(r.data) }
     catch{} finally{setL(false)}
   }
-  useEffect(()=>load(),[period])
+  useEffect(()=>{ load() },[period])
  
   return (
     <div className="space-y-4 max-w-lg">
@@ -281,7 +281,7 @@ function ChartOfAccounts() {
   const [form,setForm]         = useState({code:'',name:'',type:'ASSET',description:''})
  
   const load = async () => { setL(true); try{ const r=await api.get('/finance/accounts'); setAccounts(r.data||[]) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()

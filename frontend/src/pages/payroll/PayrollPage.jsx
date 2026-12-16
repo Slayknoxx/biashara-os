@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { Routes, Route, NavLink, useNavigate } from 'react-router-dom'
 import {
   Users, DollarSign, Calculator, Plus, Search, RefreshCw, X,
   Edit2, Loader2, CheckCircle2, Download, Eye, Award, ChevronRight,
@@ -26,15 +26,27 @@ function NavTabs() {
  
 // ═══════════════ PAYROLL RUNS ════════════════════════════════════════════════
 function PayrollRuns() {
+  const navigate               = useNavigate()
   const [payrolls,setPayrolls] = useState([])
+  const [employeeCount,setEmployeeCount] = useState(null)
   const [loading,setLoading]   = useState(true)
   const [selected,setSelected] = useState(null)
   const [slips,setSlips]       = useState([])
   const [modal,setModal]       = useState({isOpen:false})
   const now = new Date()
   const [period,setPeriod]     = useState({month:now.getMonth()+1,year:now.getFullYear()})
- 
-  const load = async () => { setLoading(true); try { const r=await api.get('/payroll'); setPayrolls(r.data||[]) } catch{} finally{setLoading(false)} }
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const [r, emp] = await Promise.all([
+        api.get('/payroll'),
+        api.get('/payroll/employees').catch(() => ({ data: [] }))
+      ])
+      setPayrolls(r.data||[])
+      setEmployeeCount((emp.data||[]).length)
+    } catch {} finally { setLoading(false) }
+  }
   useEffect(()=>{ load() },[])
  
   const loadSlips = async (id) => {
@@ -68,7 +80,17 @@ function PayrollRuns() {
             onCancel:  ()=>{ setModal({isOpen:false}); load() }
           })
         } catch(err) {
-          setModal({isOpen:true,type:'error',title:'Payroll Failed',message:err.error||'Could not run payroll',confirmText:'OK',onConfirm:()=>setModal({isOpen:false}),onCancel:()=>setModal({isOpen:false})})
+          const noEmployees = /no active employees/i.test(err.error || '')
+          setModal({
+            isOpen: true, type: 'error',
+            title: noEmployees ? 'Add Employees First' : 'Payroll Failed',
+            message: noEmployees
+              ? 'There are no active employees to run payroll for. Add employees under HR & Payroll → Employees, then run payroll again.'
+              : (err.error || 'Could not run payroll'),
+            confirmText: noEmployees ? 'Add Employees' : 'OK',
+            onConfirm: () => { setModal({isOpen:false}); if (noEmployees) navigate('/payroll/employees') },
+            onCancel: () => setModal({isOpen:false})
+          })
         }
       },
       onCancel: ()=>setModal({isOpen:false})
@@ -99,10 +121,20 @@ function PayrollRuns() {
             <select className="select w-20 text-sm" value={period.year} onChange={e=>setPeriod(p=>({...p,year:+e.target.value}))}>
               {[2024,2025,2026].map(y=><option key={y} value={y}>{y}</option>)}
             </select>
-            <button onClick={runPayroll} className="btn-primary"><Calculator size={14}/>Run Payroll</button>
+            <button onClick={runPayroll} disabled={employeeCount === 0} title={employeeCount === 0 ? 'Add employees first' : undefined} className="btn-primary disabled:opacity-60 disabled:cursor-not-allowed"><Calculator size={14}/>Run Payroll</button>
           </div>
         </div>
- 
+
+        {employeeCount === 0 && (
+          <div className="mt-4 flex items-center justify-between gap-3 flex-wrap rounded-xl bg-amber-50 border border-amber-200 px-4 py-3">
+            <div>
+              <p className="text-sm font-semibold text-amber-900">No employees yet</p>
+              <p className="text-xs text-amber-700">Add at least one employee before running payroll — the run calculates PAYE, SHA and NSSF from employee records.</p>
+            </div>
+            <button onClick={() => navigate('/payroll/employees')} className="btn-primary btn-sm">Add Employees</button>
+          </div>
+        )}
+
         {/* Compliance chips */}
         <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-gray-100">
           {[
@@ -130,7 +162,7 @@ function PayrollRuns() {
             <div className="flex flex-col items-center justify-center py-14 text-gray-400">
               <DollarSign size={32} className="mb-2 opacity-20"/>
               <p className="text-sm">No payrolls yet</p>
-              <p className="text-xs text-gray-400 mt-1">Run your first payroll above</p>
+              <p className="text-xs text-gray-400 mt-1">{employeeCount === 0 ? 'Add employees first, then run your first payroll above' : 'Run your first payroll above'}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -215,7 +247,7 @@ function Employees() {
   const [form,setForm] = useState({firstName:'',lastName:'',email:'',phone:'',nationalId:'',kraPin:'',gender:'MALE',dob:'',department:'',designation:'',employmentType:'PERMANENT',basicSalary:'',mpesaPhone:'',joinDate:'',allowances:{housing:0,transport:0,commuter:0,medical:0,other:0}})
  
   const load = async () => { setLoading(true); try{const r=await api.get('/payroll/employees');setEmployees(r.data||[])}catch{} finally{setLoading(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()

@@ -3,10 +3,13 @@ const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const logger = require('../../config/logger');
 const prisma = new PrismaClient();
-const at = AfricasTalking({ apiKey: process.env.AT_API_KEY, username: process.env.AT_USERNAME });
-const smsService = at.SMS;
+const at = process.env.AT_API_KEY && process.env.AT_USERNAME
+  ? AfricasTalking({ apiKey: process.env.AT_API_KEY, username: process.env.AT_USERNAME })
+  : null;
+const smsService = at?.SMS;
 
 async function sendSMS({ tenantId, to, message, module: mod = 'general' }) {
+  if (!smsService) return { success: false, error: 'SMS not configured' };
   try {
     const phones = Array.isArray(to) ? to : [to];
     const normalized = phones.map(p => p.replace(/^0/, '+254').replace(/^\+254/, '+254').replace(/^254/, '+254'));

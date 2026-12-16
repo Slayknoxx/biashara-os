@@ -54,7 +54,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setR]    = useState(false)
   const [lastUp, setLastUp]   = useState(new Date())
-  const { tenant, user }      = useAuthStore()
+  const { tenant, user, access } = useAuthStore()
   const navigate              = useNavigate()
  
   const load = useCallback(async (quiet=false) => {
@@ -120,6 +120,23 @@ export default function Dashboard() {
         </button>
       </div>
  
+      {/* ── Trial CTA ── */}
+      {access?.status === 'TRIAL' && (
+        <div className={`flex items-center justify-between gap-3 flex-wrap rounded-xl border px-4 py-3 ${access.isExpired ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
+          <div>
+            <p className={`text-sm font-semibold ${access.isExpired ? 'text-amber-900' : 'text-blue-900'}`}>
+              {access.isExpired ? 'Your 14-day free trial has ended' : `You're on a 14-day free trial · ${access.daysLeft} day${access.daysLeft === 1 ? '' : 's'} left`}
+            </p>
+            <p className={`text-xs ${access.isExpired ? 'text-amber-700' : 'text-blue-700'}`}>
+              {access.isExpired ? 'Choose the bundles you want to keep using BiasharaOS.' : 'You can subscribe any time — pick one, several, or all bundles and pay once with M-Pesa.'}
+            </p>
+          </div>
+          <button onClick={() => navigate('/settings?tab=billing')} className="btn-primary btn-sm">
+            {access.isExpired ? 'Reactivate bundles' : 'View bundles & subscribe'}
+          </button>
+        </div>
+      )}
+
       {/* ── Hero Banner ── */}
       <div className="relative rounded-2xl overflow-hidden p-5" style={{background:'linear-gradient(135deg,#0f172a 0%,#1e3a5f 50%,#0f172a 100%)'}}>
         <div className="absolute inset-0 opacity-10" style={{backgroundImage:'radial-gradient(circle at 80% 50%, #2563eb 0%, transparent 60%)'}}/>

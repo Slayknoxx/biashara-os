@@ -13,6 +13,8 @@ const cron = require('node-cron');
 const logger = require('./config/logger');
 const { errorHandler } = require('./middleware/errorHandler');
 const { authenticate } = require('./middleware/auth');
+const { requireModule } = require('./middleware/moduleAccess');
+const { ensureBundleCatalog } = require('./lib/bundles');
 
 const app = express();
 
@@ -20,11 +22,22 @@ const app = express();
 app.use(helmet());
 app.use(morgan('dev'));
 
-// CORS - Single clean configuration for your Vercel frontend
+// CORS - allow the configured frontend plus local dev origins
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'https://frontend-three-peach-18.vercel.app',
+  'https://biashara-os-ten.vercel.app',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173'
+].filter(Boolean);
+
 app.use(cors({
-  origin: 'https://frontend-three-peach-18.vercel.app',
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(null, false);
+  },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning']
 }));
 
@@ -42,19 +55,18 @@ app.set('trust proxy', 1);
 
 // ====================== ROUTES ======================
 app.use('/api/auth', require('./routes/auth'));
-app.use('/api', require('./routes/apiRoutes'));
-app.use('/api/crm', require('./routes/crm'));
 app.use('/api/mpesa', require('./routes/mpesa'));
+app.use('/api/bundles', require('./routes/bundles'));
 
 // Protected routes
+app.use('/api/crm', authenticate, require('./routes/crm'));
 app.use('/api/inventory', authenticate, require('./routes/inventory'));
-app.use('/api/rentals', authenticate, require('./routes/rentals'));
-app.use('/api/schools', authenticate, require('./routes/schools'));
+app.use('/api/rentals', authenticate, requireModule('rentals'), require('./routes/rentals'));
+app.use('/api/schools', authenticate, requireModule('schools'), require('./routes/schools'));
 app.use('/api/finance', authenticate, require('./routes/finance'));
-app.use('/api/retail', authenticate, require('./routes/retail'));
-app.use('/api/payroll', authenticate, require('./routes/payroll'));
-app.use('/api/rentals', authenticate, require('./routes/rental'));
-app.use('/api/schools', authenticate, require('./routes/school'));
+app.use('/api/retail', authenticate, requireModule('retail'), require('./routes/retail'));
+app.use('/api/payroll', authenticate, requireModule('payroll'), require('./routes/payroll'));
+app.use('/api', authenticate, require('./routes/apiRoutes'));
 app.use('/api/invoices', authenticate, require('./routes/invoice'));
 app.use('/api/dashboard', authenticate, require('./routes/dashboard'));
 app.use('/api/customers', authenticate, require('./routes/customers'));
@@ -84,6 +96,10 @@ cron.schedule('0 8 1 * *', () => {
 
 // ====================== START SERVER ======================
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, '0.0.0.0', () => {
-  logger.info(`BiasharaOS API running on http://localhost:${PORT}`);
-});
+ensureBundleCatalog()
+  .catch(err => logger.error('Bundle catalog seed failed: ' + err.message))
+  .finally(() => {
+    app.listen(PORT, '0.0.0.0', () => {
+      logger.info(`BiasharaOS API running on http://localhost:${PORT}`);
+    });
+  });

@@ -28,7 +28,10 @@ router.post('/', async (req, res) => {
 });
 
 router.delete('/:id', async (req, res) => {
-  await prisma.expense.delete({ where: { id: req.params.id } });
+  const tenantId = req.tenantId || req.tenant?.id;
+  const existing = await prisma.expense.findFirst({ where: { id: req.params.id, tenantId } });
+  if (!existing) return res.status(404).json({ success: false, error: 'Expense not found' });
+  await prisma.expense.delete({ where: { id: existing.id } });
   res.json({ success: true });
 });
 

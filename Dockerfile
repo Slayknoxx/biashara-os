@@ -15,5 +15,5 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/package.json ./
 RUN mkdir -p logs
 EXPOSE 3001
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s CMD wget -qO- http://localhost:3001/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s CMD wget -qO- http://127.0.0.1:3001/health || exit 1
 CMD ["node", "src/app.js"]

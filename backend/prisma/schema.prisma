@@ -36,6 +36,9 @@ model Tenant {
   subscription      Subscription?
   auditLogs         AuditLog[]
   warehouses        Warehouse[]
+  accounts          Account[]
+  taxes             Tax[]
+  leads             Lead[]
 }
 
 enum Plan {
@@ -96,26 +99,36 @@ enum MovementType {
   ADJUSTMENT
   RETURN
   DAMAGE
+  RETURN_IN
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  OPENING_STOCK
 }
 
 model Employee {
   id          String       @id @default(uuid())
   tenantId    String
   tenant      Tenant       @relation(fields: [tenantId], references: [id])
-  employeeNo  String
-  name        String
-  idNumber    String
-  kraPin      String?
-  phone       String
-  email       String?
-  department  String
-  designation String
-  basicSalary Float
-  allowances  Json         @default("{}")
-  mpesaPhone  String?
-  paymentMode String       @default("MPESA")
-  joinDate    DateTime
-  isActive    Boolean      @default(true)
+  employeeNo     String
+  name           String
+  firstName      String?
+  lastName       String?
+  idNumber       String
+  nationalId     String?
+  kraPin         String?
+  gender         String?
+  dob            DateTime?
+  phone          String
+  email          String?
+  department     String
+  designation    String
+  employmentType String       @default("PERMANENT")
+  basicSalary    Float
+  allowances     Json         @default("{}")
+  mpesaPhone     String?
+  paymentMode    String       @default("MPESA")
+  joinDate       DateTime
+  isActive       Boolean      @default(true)
   createdAt   DateTime     @default(now())
   payslips    Payslip[]
   attendance  Attendance[]
@@ -265,6 +278,9 @@ model FeeStructure {
   lunch     Float    @default(0)
   activity  Float    @default(0)
   boarding  Float    @default(0)
+  transport Float    @default(0)
+  uniform   Float    @default(0)
+  pta       Float    @default(0)
   total     Float
   createdAt DateTime @default(now())
 }
@@ -275,12 +291,13 @@ model FeePayment {
   student   Student  @relation(fields: [studentId], references: [id])
   term      Int
   year      Int
-  amount    Float
-  balance   Float
-  mpesaRef  String?
-  receiptNo String
-  smsSent   Boolean  @default(false)
-  paidAt    DateTime @default(now())
+  amount      Float
+  balance     Float
+  mpesaRef    String?
+  paymentMode String   @default("CASH")
+  receiptNo   String
+  smsSent     Boolean  @default(false)
+  paidAt      DateTime @default(now())
 }
 
 model Invoice {
@@ -291,11 +308,17 @@ model Invoice {
   clientName  String
   clientEmail String?
   clientPhone String?
+  customerId  String?
+  customer    Customer?     @relation(fields: [customerId], references: [id])
   items       Json
   subtotal    Float
   vat         Float
   total       Float
+  amountPaid  Float         @default(0)
+  balance     Float         @default(0)
   dueDate     DateTime
+  invoiceDate DateTime      @default(now())
+  notes       String?
   status      InvoiceStatus @default(UNPAID)
   etimsRef    String?
   createdAt   DateTime      @default(now())
@@ -306,6 +329,7 @@ model Invoice {
 enum InvoiceStatus {
   DRAFT
   UNPAID
+  PARTIAL
   PAID
   OVERDUE
   CANCELLED
@@ -332,14 +356,18 @@ model Customer {
   phone          String
   email          String?
   idNumber       String?
+  customerType   String       @default("RETAIL")
+  county         String?
   loyaltyPoints  Int          @default(0)
   creditLimit    Float        @default(0)
   creditBalance  Float        @default(0)
   totalPurchases Float        @default(0)
+  totalRevenue   Float        @default(0)
   isActive       Boolean      @default(true)
   createdAt      DateTime     @default(now())
   sales          Sale[]
   creditSales    CreditSale[]
+  invoices       Invoice[]
 
   @@unique([tenantId, phone])
 }
@@ -393,48 +421,45 @@ model Expense {
 }
 
 model Supplier {
-  id        String          @id @default(uuid())
-  tenantId  String
-  tenant    Tenant          @relation(fields: [tenantId], references: [id])
-  name      String
-  phone     String
-  email     String?
-  address   String?
-  kraPin    String?
-  balance   Float           @default(0)
-  isActive  Boolean         @default(true)
-  createdAt DateTime        @default(now())
-  orders    PurchaseOrder[]
+  id           String          @id @default(uuid())
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id])
+  code         String?
+  name         String
+  phone        String
+  email        String?
+  address      String?
+  kraPin       String?
+  contactName  String?
+  paymentTerms String?
+  balance      Float           @default(0)
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  orders       PurchaseOrder[]
 }
 
 model PurchaseOrder {
-  id          String    @id @default(uuid())
-  tenantId    String
-  supplierId  String
-  supplier    Supplier  @relation(fields: [supplierId], references: [id])
-  orderNo     String
-  status      POStatus  @default(DRAFT)
-  subtotal    Float
-  vatAmount   Float     @default(0)
-  total       Float
-  amountPaid  Float     @default(0)
-  balance     Float     @default(0)
-  deliveredAt DateTime?
-  notes       String?
-  createdAt   DateTime  @default(now())
-  items       POItem[]
+  id           String              @id @default(uuid())
+  tenantId     String
+  supplierId   String
+  supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  poNumber     String              @default(uuid())
+  orderNo      String?
+  status       POStatus            @default(DRAFT)
+  subtotal     Float
+  taxAmount    Float               @default(0)
+  vatAmount    Float               @default(0)
+  total        Float
+  amountPaid   Float               @default(0)
+  balance      Float               @default(0)
+  orderDate    DateTime            @default(now())
+  expectedDate DateTime?
+  deliveredAt  DateTime?
+  notes        String?
+  createdAt    DateTime            @default(now())
+  items        PurchaseOrderItem[]
 
-  @@unique([tenantId, orderNo])
-}
-
-model POItem {
-  id              String        @id @default(uuid())
-  purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  productName     String
-  qty             Int
-  unitCost        Float
-  subtotal        Float
+  @@unique([tenantId, poNumber])
 }
 
 enum POStatus {
@@ -492,6 +517,33 @@ model Subscription {
   autoRenew          Boolean   @default(true)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
+  bundles            SubscriptionBundle[]
+}
+
+model Bundle {
+  id            String               @id @default(uuid())
+  key           String               @unique
+  name          String
+  description   String?
+  price         Int
+  modules       String[]
+  isActive      Boolean              @default(true)
+  sortOrder     Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  subscriptions SubscriptionBundle[]
+}
+
+model SubscriptionBundle {
+  id             String       @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  bundleId       String
+  bundle         Bundle       @relation(fields: [bundleId], references: [id])
+  priceAtPurchase Int
+  createdAt      DateTime     @default(now())
+
+  @@unique([subscriptionId, bundleId])
 }
 
 enum SubStatus {
@@ -505,22 +557,41 @@ enum SubStatus {
 model Product {
   id             String          @id @default(cuid())
   name           String
-  price          Float
   sku            String?         @unique
-  active         Boolean         @default(true)
+  barcode        String?
+  description    String?
+  category       String          @default("General")
+  unit           String          @default("pcs")
+  buyingPrice    Float           @default(0)
+  sellingPrice   Float           @default(0)
+  price          Float           @default(0)
+  vatRate        Float           @default(16)
+  stock          Int             @default(0)
+  lowStockAt     Int             @default(10)
+  isActive       Boolean         @default(true)
   createdAt      DateTime        @default(now())
   tenantId       String?
   tenant         Tenant?         @relation(fields: [tenantId], references: [id])
   saleItems      SaleItem[]
   stockMovements StockMovement[]
+  purchaseOrderItems PurchaseOrderItem[]
 }
 
 model Sale {
   id            String     @id @default(cuid())
+  receiptNo     String?    @unique
   total         Float
+  subtotal      Float      @default(0)
+  discount      Float      @default(0)
+  vatAmount     Float      @default(0)
   customerId    String?
-  paymentMethod String
-  status        String
+  customerName  String?
+  customerPhone String?
+  paymentMethod String     @default("CASH")
+  mpesaRef      String?
+  note          String?
+  etimsQrCode   String?
+  status        String     @default("COMPLETED")
   createdAt     DateTime   @default(now())
   tenantId      String?
   tenant        Tenant?    @relation(fields: [tenantId], references: [id])
@@ -530,13 +601,19 @@ model Sale {
 }
 
 model SaleItem {
-  id        String  @id @default(cuid())
-  saleId    String
-  productId String
-  quantity  Int
-  price     Float
-  sale      Sale    @relation(fields: [saleId], references: [id])
-  product   Product @relation(fields: [productId], references: [id])
+  id          String  @id @default(cuid())
+  saleId      String
+  productId   String
+  productName String?
+  qty         Int     @default(0)
+  quantity    Int     @default(0)
+  unitPrice   Float   @default(0)
+  price       Float   @default(0)
+  discount    Float   @default(0)
+  vatRate     Float   @default(16)
+  subtotal    Float   @default(0)
+  sale        Sale    @relation(fields: [saleId], references: [id])
+  product     Product @relation(fields: [productId], references: [id])
 }
 
 model EtimsLog {
@@ -562,12 +639,51 @@ model PurchaseOrderItem {
   id              String        @id @default(uuid())
   purchaseOrderId String
   purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  productId       String
-  product         Product       @relation(fields: [productId], references: [id])
+  productId       String?
+  product         Product?      @relation(fields: [productId], references: [id])
   productName     String        @default("")
   qty             Float
   unitCost        Float
   taxRate         Float         @default(0)
   subtotal        Float
   receivedQty     Float         @default(0)
+}
+
+model Account {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  code        String
+  name        String
+  type        String
+  description String?
+  balance     Float    @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@unique([tenantId, code])
+}
+
+model Tax {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  name      String
+  rate      Float
+  type      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model Lead {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  title       String
+  description String?
+  source      String   @default("DIRECT")
+  status      String   @default("NEW")
+  priority    String   @default("MEDIUM")
+  value       Float    @default(0)
+  createdAt   DateTime @default(now())
 }

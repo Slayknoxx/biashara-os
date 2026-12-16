@@ -65,7 +65,7 @@ function Students() {
   const [form,setForm]         = useState({name:'',admNo:'',dob:'',gender:'MALE',guardianName:'',guardianPhone:'',guardianEmail:'',class:'Grade 1',stream:'',year:new Date().getFullYear()})
  
   const load = async () => { setL(true); try{ const r=await api.get('/schools/students'+(cls?'?class='+cls:'')); setStudents(r.data||[]) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[cls])
+  useEffect(()=>{ load() },[cls])
  
   const save = async (e) => {
     e.preventDefault()
@@ -132,7 +132,7 @@ function FeeStructures() {
   const [form,setForm]   = useState({class:'Grade 1',term:1,year:new Date().getFullYear(),tuition:'',lunch:'0',activity:'0',boarding:'0'})
  
   const load = async () => { setL(true); try{ const r=await api.get('/schools/fee-structures'); setFees(r.data||[]) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[])
+  useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()
@@ -273,7 +273,7 @@ function Defaulters() {
   const [sending,setSend]= useState(false)
  
   const load = async () => { setL(true); try{ const r=await api.get('/schools/defaulters?term='+term+'&year='+year); setData(r) }catch{} finally{setL(false)} }
-  useEffect(()=>load(),[term,year])
+  useEffect(()=>{ load() },[term,year])
  
   const sendReminders = async () => {
     setSend(true)

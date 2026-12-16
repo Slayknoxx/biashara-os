@@ -16,14 +16,14 @@ const NAV_GROUPS = [
     { to:'/',          icon:LayoutDashboard, label:'Dashboard',    end:true }
   ]},
   { label: 'COMMERCE', items: [
-    { to:'/retail',    icon:ShoppingCart,    label:'Retail & POS' },
+    { to:'/retail',    icon:ShoppingCart,    label:'Retail & POS', module:'retail' },
     { to:'/inventory', icon:Package,         label:'Inventory' },
     { to:'/crm',       icon:Headphones,      label:'CRM & Sales' },
   ]},
   { label: 'OPERATIONS', items: [
-    { to:'/payroll',   icon:Users,           label:'HR & Payroll' },
-    { to:'/rentals',   icon:Building2,       label:'Rentals' },
-    { to:'/schools',   icon:GraduationCap,   label:'Schools' },
+    { to:'/payroll',   icon:Users,           label:'HR & Payroll', module:'payroll' },
+    { to:'/rentals',   icon:Building2,       label:'Rentals',      module:'rentals' },
+    { to:'/schools',   icon:GraduationCap,   label:'Schools',      module:'schools' },
   ]},
   { label: 'FINANCE', items: [
     { to:'/finance',   icon:TrendingUp,      label:'Accounting' },
@@ -45,10 +45,19 @@ export default function Layout() {
   const [stats, setStats]       = useState(null)
   const [notifs, setNotifs]     = useState([])
   const [showNotifs, setShowN]  = useState(false)
-  const { user, tenant, logout } = useAuthStore()
+  const { user, tenant, access, setAccess, logout } = useAuthStore()
   const navigate = useNavigate()
   const location = useLocation()
  
+  useEffect(() => {
+    api.get('/subscription/status')
+      .then(r => {
+        const s = r.data || {}
+        setAccess({ modules: s.modules || [], bundles: s.bundles || [], status: s.status, daysLeft: s.daysLeft, isExpired: s.isExpired })
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     api.get('/dashboard').then(r => {
       setStats(r.data)
@@ -95,10 +104,13 @@ export default function Layout() {
  
       {/* Nav groups */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-        {NAV_GROUPS.map(({ label, items }) => (
+        {NAV_GROUPS.map(({ label, items }) => {
+          const visibleItems = items.filter(item => !item.module || !access || (access.modules || []).includes(item.module))
+          if (visibleItems.length === 0) return null
+          return (
           <div key={label}>
             <p className="text-slate-600 text-[10px] font-bold uppercase tracking-widest px-3 mb-1">{label}</p>
-            {items.map(({ to, icon:Icon, label:lbl, end }) => (
+            {visibleItems.map(({ to, icon:Icon, label:lbl, end }) => (
               <NavLink key={to} to={to} end={end} onClick={onNav}
                 className={({ isActive }) =>
                   'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all mb-0.5 group ' +
@@ -111,7 +123,8 @@ export default function Layout() {
               </NavLink>
             ))}
           </div>
-        ))}
+          )
+        })}
       </nav>
  
       {/* Kenya Integrations */}

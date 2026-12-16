@@ -99,7 +99,7 @@
 @keyframes pulse-dot{ 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.6;transform:scale(1.3)} }
 @keyframes shimmer  { 0%{background-position:-200%} 100%{background-position:200%} }
  
-.anim-up    { animation: fadeUp  .22s ease forwards; }
-.anim-in    { animation: fadeIn  .15s ease forwards; }
-.anim-scale { animation: scaleIn .2s cubic-bezier(.34,1.56,.64,1) forwards; }
-.anim-left  { animation: slideL  .2s ease forwards; }
+.anim-up    { animation: fadeUp  .22s ease; }
+.anim-in    { animation: fadeIn  .15s ease; }
+.anim-scale { animation: scaleIn .2s cubic-bezier(.34,1.56,.64,1); }
+.anim-left  { animation: slideL  .2s ease; }

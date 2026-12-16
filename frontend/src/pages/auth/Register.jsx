@@ -1,16 +1,10 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Building2, Check, Loader2, User, Mail, Phone, Lock, MapPin, CreditCard } from 'lucide-react'
 import { useAuthStore } from '../../lib/store'
 import { ValidationModal, ValidationBanner, FieldError } from '../../components/ui/ValidationModal'
 import api from '../../lib/api'
 import toast from 'react-hot-toast'
-
-const PLANS = [
-  { id: 'STARTER',    name: 'Starter',    price: 'KES 2,500/mo', features: ['Retail & POS','M-Pesa payments','Up to 5 users','Email support'] },
-  { id: 'BUSINESS',   name: 'Business',   price: 'KES 5,500/mo', features: ['Any 3 modules','M-Pesa + eTIMS','Up to 20 users','Priority support'], popular: true },
-  { id: 'ENTERPRISE', name: 'Enterprise', price: 'KES 12,000/mo', features: ['All 4 modules','All integrations','Unlimited users','Dedicated support','Custom reports','SLA 99.9%'] },
-]
 
 function validateForm(form) {
   const errors = {}
@@ -28,14 +22,25 @@ function validateForm(form) {
 }
 
 export default function Register() {
-  const [form, setForm]     = useState({ businessName: '', email: '', phone: '', password: '', kraPin: '', plan: 'BUSINESS' })
+  const [form, setForm]     = useState({ businessName: '', email: '', phone: '', password: '', kraPin: '' })
   const [errors, setErrors] = useState({})
+  const [bundles, setBundles] = useState([])
+  const [discountRule, setDiscountRule] = useState({ minBundles: 3, rate: 0.10 })
   const [loading, setLoading] = useState(false)
   const [modal, setModal]   = useState({ isOpen: false })
   const [banner, setBanner] = useState(null)
   const [showPass, setShowPass] = useState(false)
   const { setAuth }         = useAuthStore()
   const navigate            = useNavigate()
+
+  useEffect(() => {
+    api.get('/bundles')
+      .then(res => {
+        setBundles(res.data || [])
+        if (res.discount) setDiscountRule(res.discount)
+      })
+      .catch(() => {})
+  }, [])
 
   const f = k => e => { setForm(p => ({ ...p, [k]: e.target.value })); if (errors[k]) setErrors(p => ({ ...p, [k]: '' })) }
 
@@ -71,8 +76,8 @@ export default function Register() {
       setModal({
         isOpen: true, type: 'success',
         title: 'Account Created! 🎉',
-        message: 'Welcome to BiasharaOS, ' + form.businessName + '! Your 14-day free trial has started.',
-        list: ['Default chart of accounts created', 'M-Pesa integration ready to configure', 'KRA eTIMS ready to connect'],
+        message: 'Welcome to BiasharaOS, ' + form.businessName + '! Your 14-day free trial has started with all bundles included.',
+        list: ['Every module bundle unlocked for 14 days', 'After the trial, pay only for the bundles you need', 'M-Pesa integration ready to configure'],
         confirmText: 'Go to Dashboard →',
         onConfirm: () => {
           setModal({ isOpen: false })
@@ -133,28 +138,35 @@ export default function Register() {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
-            {/* Plan selector */}
+            {/* Trial bundles */}
             <div className="lg:col-span-2">
-              <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider mb-3">Select Plan</h3>
-              <div className="space-y-3">
-                {PLANS.map(plan => (
-                  <div key={plan.id} onClick={() => setForm(p => ({ ...p, plan: plan.id }))}
-                    className={"border-2 rounded-xl p-4 cursor-pointer transition-all " +
-                      (form.plan === plan.id ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-gray-200 hover:border-gray-300')}>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-gray-900">{plan.name}</span>
-                      {plan.popular && <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded-full font-medium">Popular</span>}
-                    </div>
-                    <p className="text-blue-600 font-semibold text-sm mb-2">{plan.price}</p>
-                    <ul className="space-y-1">
-                      {plan.features.map(feat => (
-                        <li key={feat} className="flex items-center gap-1.5 text-xs text-gray-600">
-                          <Check size={11} className="text-green-500 flex-shrink-0" />{feat}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+              <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wider mb-3">Your Free Trial Includes</h3>
+              <div className="border-2 border-blue-500 bg-blue-50 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-gray-900">All bundles</span>
+                  <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded-full font-medium">Free for 14 days</span>
+                </div>
+                <p className="text-xs text-gray-600 mb-3">Try every module. After the trial, pay only for what you need — one, several, or all bundles in one M-Pesa payment.</p>
+                <ul className="space-y-2.5">
+                  {bundles.length === 0 && (
+                    <li className="text-xs text-gray-500">Retail &amp; POS, HR &amp; Payroll, Rentals and Schools are all included.</li>
+                  )}
+                  {bundles.map(b => (
+                    <li key={b.id} className="flex items-start gap-2 text-xs text-gray-700">
+                      <Check size={12} className="text-green-500 flex-shrink-0 mt-0.5" />
+                      <span className="flex-1">
+                        <span className="font-semibold text-gray-900">{b.name}</span>
+                        {b.description && <span className="block text-gray-500">{b.description}</span>}
+                      </span>
+                      <span className="text-blue-700 font-semibold whitespace-nowrap">KES {Number(b.price).toLocaleString()}/mo</span>
+                    </li>
+                  ))}
+                </ul>
+                {bundles.length >= (discountRule.minBundles || 3) && (
+                  <p className="text-[11px] text-blue-700 mt-3 font-medium">
+                    Save {Math.round((discountRule.rate || 0.1) * 100)}% when you pick {discountRule.minBundles}+ bundles after the trial.
+                  </p>
+                )}
               </div>
             </div>
 
