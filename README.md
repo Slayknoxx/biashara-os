@@ -59,14 +59,6 @@ JWT_SECRET=biashara-super-secret-key-change-in-production-32chars
 API_URL=http://localhost:3001
 FRONTEND_URL=[https://biashara-os-ten.vercel.app](https://biashara-os-ten.vercel.app)
 
-# M-Pesa Configuration
-MPESA_ENV=sandbox
-MPESA_CONSUMER_KEY=your_consumer_key
-MPESA_CONSUMER_SECRET=your_consumer_secret
-MPESA_SHORTCODE=174379
-MPESA_PASSKEY=bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919
-
-# Add specific keys for eTIMS, Africastalking, WhatsApp, etc.
 
 
 Frontend (/frontend/.env)
