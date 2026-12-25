@@ -22,4 +22,23 @@ async function authenticate(req, res, next) {
   }
 }
 
-module.exports = { authenticate };
+const isCashier = (user) => user?.role === 'CASHIER';
+
+// Blocks POS-only users from admin/back-office endpoints.
+function denyCashier(req, res, next) {
+  if (isCashier(req.user)) {
+    return res.status(403).json({ success: false, error: 'POS users can only access Point of Sale' });
+  }
+  next();
+}
+
+function requireRoles(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to perform this action' });
+    }
+    next();
+  };
+}
+
+module.exports = { authenticate, denyCashier, requireRoles, isCashier };

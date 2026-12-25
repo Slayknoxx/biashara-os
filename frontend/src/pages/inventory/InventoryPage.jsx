@@ -194,7 +194,7 @@ function ProductsPage() {
  
   const openEdit = (product) => {
     setEditing(product)
-    setForm({ name: product.name, sku: product.sku || '', barcode: product.barcode || '', category: product.category || 'General', unit: product.unit || 'pcs', buyingPrice: product.buyingPrice || '', sellingPrice: product.sellingPrice || '', vatRate: product.vatRate || 16, stock: product.stock || 0, lowStockAt: product.lowStockAt || 10, description: product.description || '' })
+    setForm({ name: product.name, sku: product.sku || '', barcode: product.barcode || '', category: product.category || 'General', unit: product.unit || 'pcs', buyingPrice: product.buyingPrice ?? '', sellingPrice: product.sellingPrice ?? '', vatRate: String(product.vatRate ?? 16), stock: product.stock ?? 0, lowStockAt: product.lowStockAt ?? 10, description: product.description || '' })
     setShowAdd(true)
   }
  

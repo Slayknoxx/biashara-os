@@ -11,15 +11,18 @@ const smsService = at?.SMS;
 async function sendSMS({ tenantId, to, message, module: mod = 'general' }) {
   if (!smsService) return { success: false, error: 'SMS not configured' };
   try {
-    const phones = Array.isArray(to) ? to : [to];
-    const normalized = phones.map(p => p.replace(/^0/, '+254').replace(/^\+254/, '+254').replace(/^254/, '+254'));
+    const rawPhones = (Array.isArray(to) ? to : [to]).map(p => String(p || '').trim()).filter(Boolean);
+    if (!rawPhones.length) return { success: false, error: 'No phone number provided' };
+    const normalized = rawPhones.map(p => p.replace(/\s+/g, '').replace(/^0/, '+254').replace(/^\+254/, '+254').replace(/^254/, '+254'));
     const res = await smsService.send({ to: normalized, message, from: process.env.AT_SENDER_ID || 'BiasharaOS' });
-    const recipient = res.SMSMessageData.Recipients[0];
+    const recipient = res?.SMSMessageData?.Recipients?.[0];
     if (tenantId) {
       await prisma.smsLog.create({ data: { tenantId, to: normalized.join(','), message, module: mod, status: recipient?.status || 'queued', messageId: recipient?.messageId, cost: recipient?.cost } }).catch(() => {});
     }
-    logger.info(`SMS to ${normalized}: ${recipient?.status}`);
-    return { success: true };
+    const status = String(recipient?.status || '');
+    logger.info(`SMS to ${normalized}: ${status}`);
+    const failedStatus = /fail|error|invalid|reject|blacklist|insufficient/i.test(status);
+    return failedStatus ? { success: false, error: status } : { success: true };
   } catch (err) {
     logger.error('SMS error:', err.message);
     return { success: false, error: err.message };

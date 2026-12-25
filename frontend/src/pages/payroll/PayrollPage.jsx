@@ -240,17 +240,26 @@ function PayrollRuns() {
 function Employees() {
   const [employees,setEmployees] = useState([])
   const [loading,setLoading]     = useState(true)
+  const [loadError,setLoadError] = useState('')
   const [search,setSearch]       = useState('')
   const [showAdd,setShowAdd]     = useState(false)
   const [editing,setEditing]     = useState(null)
+  const [saving,setSaving]       = useState(false)
   const [modal,setModal]         = useState({isOpen:false})
   const [form,setForm] = useState({firstName:'',lastName:'',email:'',phone:'',nationalId:'',kraPin:'',gender:'MALE',dob:'',department:'',designation:'',employmentType:'PERMANENT',basicSalary:'',mpesaPhone:'',joinDate:'',allowances:{housing:0,transport:0,commuter:0,medical:0,other:0}})
  
-  const load = async () => { setLoading(true); try{const r=await api.get('/payroll/employees');setEmployees(r.data||[])}catch{} finally{setLoading(false)} }
+  const load = async () => {
+    setLoading(true); setLoadError('')
+    try { const r = await api.get('/payroll/employees'); setEmployees(r.data || []) }
+    catch (err) { setLoadError(err.error || err.message || 'Could not load employees') }
+    finally { setLoading(false) }
+  }
   useEffect(()=>{ load() },[])
  
   const save = async (e) => {
     e.preventDefault()
+    if (saving) return
+    setSaving(true)
     setModal({isOpen:true,type:'loading',title:editing?'Updating...':'Adding employee...',message:'Please wait'})
     try {
       const payload = {...form, basicSalary:Number(form.basicSalary)}
@@ -260,7 +269,9 @@ function Employees() {
       toast.success(editing?'Employee updated':'Employee added')
       setShowAdd(false); setEditing(null); load()
     } catch(err){
-      setModal({isOpen:true,type:'error',title:'Failed',message:err.error||'Error',confirmText:'OK',onConfirm:()=>setModal({isOpen:false}),onCancel:()=>setModal({isOpen:false})})
+      setModal({isOpen:true,type:'error',title:editing?'Could Not Update Employee':'Could Not Add Employee',message:err.error || err.message || 'Could not save employee. Please try again.',confirmText:'OK',onConfirm:()=>setModal({isOpen:false}),onCancel:()=>setModal({isOpen:false})})
+    } finally {
+      setSaving(false)
     }
   }
  
@@ -299,6 +310,13 @@ function Employees() {
         <button onClick={()=>{setEditing(null);setForm({firstName:'',lastName:'',email:'',phone:'',nationalId:'',kraPin:'',gender:'MALE',dob:'',department:'',designation:'',employmentType:'PERMANENT',basicSalary:'',mpesaPhone:'',joinDate:'',allowances:{housing:0,transport:0,commuter:0,medical:0,other:0}});setShowAdd(true)}} className="btn-primary"><Plus size={14}/>Add Employee</button>
       </div>
  
+      {loadError && (
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+          <span>{loadError}</span>
+          <button onClick={load} className="btn-secondary btn-sm">Retry</button>
+        </div>
+      )}
+
       <div className="card overflow-hidden">
         {loading?<div className="p-4 space-y-2">{[...Array(5)].map((_,i)=><div key={i} className="skeleton h-12"/>)}</div>
         :filtered.length===0?<div className="flex flex-col items-center py-14 text-gray-400"><Users size={32} className="mb-2 opacity-20"/><p className="text-sm">{search?'No match':'No employees yet'}</p></div>
@@ -361,7 +379,7 @@ function Employees() {
               </div>
               <div className="flex gap-3">
                 <button type="button" onClick={()=>{setShowAdd(false);setEditing(null)}} className="btn-secondary flex-1">Cancel</button>
-                <button type="submit" className="btn-primary flex-1">{editing?'Update':'Add Employee'}</button>
+                <button type="submit" disabled={saving} className="btn-primary flex-1 disabled:opacity-60">{saving?'Saving...':(editing?'Update':'Add Employee')}</button>
               </div>
             </form>
           </div>

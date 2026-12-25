@@ -33,6 +33,12 @@ const NAV_GROUPS = [
   ]},
 ]
  
+const CASHIER_NAV_GROUPS = [
+  { label: 'POINT OF SALE', items: [
+    { to:'/retail', icon:ShoppingCart, label:'Point of Sale' }
+  ]},
+]
+
 const INTEGRATIONS = [
   { key:'mpesa',   label:'M-Pesa',     icon:'📱', check: t => !!t?.mpesaShortcode, href:'/settings' },
   { key:'etims',   label:'eTIMS',      icon:'🏛️', check: t => !!t?.kraPin,         href:'/settings' },
@@ -45,29 +51,33 @@ export default function Layout() {
   const [notifs, setNotifs]     = useState([])
   const [showNotifs, setShowN]  = useState(false)
   const { user, tenant, access, setAccess, logout } = useAuthStore()
+  const isCashier = user?.role === 'CASHIER'
+  const navGroups = isCashier ? CASHIER_NAV_GROUPS : NAV_GROUPS
   const navigate = useNavigate()
   const location = useLocation()
  
   useEffect(() => {
+    if (isCashier) return
     api.get('/subscription/status')
       .then(r => {
         const s = r.data || {}
         setAccess({ modules: s.modules || [], bundles: s.bundles || [], status: s.status, daysLeft: s.daysLeft, isExpired: s.isExpired })
       })
       .catch(() => {})
-  }, [])
+  }, [isCashier])
 
   useEffect(() => {
+    if (isCashier) return
     api.get('/dashboard').then(r => {
       setStats(r.data)
       // Build notifications from real data
       const n = []
       if (r.data?.inventory?.lowStockProducts?.length > 0) n.push({ id:1, type:'warning', msg: r.data.inventory.lowStockProducts.length + ' products have low stock', time: new Date(), link:'/inventory' })
-      if (r.data?.receivables?.overdueCount > 0) n.push({ id:2, type:'error', msg: r.data.receivables.overdueCount + ' invoices are overdue — ' + formatKES(r.data.receivables.overdue), time: new Date(), link:'/crm' })
+      if (r.data?.receivables?.overdueCount > 0) n.push({ id:2, type:'error', msg: r.data.receivables.overdueCount + ' invoices are overdue - ' + formatKES(r.data.receivables.overdue), time: new Date(), link:'/crm' })
       if (!r.data?.payroll?.status) n.push({ id:3, type:'info', msg: 'Payroll not run for this month', time: new Date(), link:'/payroll' })
       setNotifs(n)
     }).catch(()=>{})
-  }, [])
+  }, [isCashier])
  
   const logout_ = () => { logout(); toast.success('Signed out'); navigate('/login') }
  
@@ -88,7 +98,7 @@ export default function Layout() {
       </div>
  
       {/* Revenue snapshot */}
-      {stats && (
+      {!isCashier && stats && (
         <div className="grid grid-cols-2 gap-2 px-3 py-3 border-b border-slate-800">
           <div className="rounded-lg px-3 py-2.5" style={{background:'#1e293b'}}>
             <p className="text-white font-bold text-sm leading-none">{formatKES(stats.revenue?.thisMonth||0)}</p>
@@ -103,7 +113,7 @@ export default function Layout() {
  
       {/* Nav groups */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-        {NAV_GROUPS.map(({ label, items }) => {
+        {navGroups.map(({ label, items }) => {
           const visibleItems = items.filter(item => !item.module || !access || (access.modules || []).includes(item.module))
           if (visibleItems.length === 0) return null
           return (
@@ -127,22 +137,24 @@ export default function Layout() {
       </nav>
  
       {/* Kenya Integrations */}
-      <div className="px-3 py-3 border-t border-slate-800 border-b border-slate-800">
-        <p className="text-slate-600 text-[10px] font-bold uppercase tracking-widest mb-2 px-1">🇰🇪 Integrations</p>
-        <div className="flex gap-2">
-          {INTEGRATIONS.map(({ key, label, icon, check, href }) => {
-            const active = check(tenant)
-            return (
-              <button key={key} onClick={() => { navigate(href); onNav?.() }}
-                className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-lg border text-xs font-medium transition-all ${active ? 'border-emerald-800 bg-emerald-900/30 text-emerald-400' : 'border-slate-700 text-slate-500 hover:border-slate-600'}`}>
-                <span className="text-base">{icon}</span>
-                <span className="text-[10px]">{label}</span>
-                <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-slate-600'}`}/>
-              </button>
-            )
-          })}
+      {!isCashier && (
+        <div className="px-3 py-3 border-t border-slate-800 border-b border-slate-800">
+          <p className="text-slate-600 text-[10px] font-bold uppercase tracking-widest mb-2 px-1">🇰🇪 Integrations</p>
+          <div className="flex gap-2">
+            {INTEGRATIONS.map(({ key, label, icon, check, href }) => {
+              const active = check(tenant)
+              return (
+                <button key={key} onClick={() => { navigate(href); onNav?.() }}
+                  className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-lg border text-xs font-medium transition-all ${active ? 'border-emerald-800 bg-emerald-900/30 text-emerald-400' : 'border-slate-700 text-slate-500 hover:border-slate-600'}`}>
+                  <span className="text-base">{icon}</span>
+                  <span className="text-[10px]">{label}</span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-slate-600'}`}/>
+                </button>
+              )
+            })}
+          </div>
         </div>
-      </div>
+      )}
  
       {/* User */}
       <div className="px-3 py-3">
@@ -152,7 +164,7 @@ export default function Layout() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-slate-200 text-xs font-semibold truncate">{user?.name}</p>
-            <p className="text-slate-500 text-xs">{user?.role?.toLowerCase()}</p>
+            <p className="text-slate-500 text-xs">{isCashier ? 'POS Cashier' : user?.role?.toLowerCase()}</p>
           </div>
           <button onClick={logout_} className="text-slate-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100">
             <LogOut size={14}/>
@@ -165,7 +177,7 @@ export default function Layout() {
     </div>
   )
  
-  const currentRoute = NAV_GROUPS.flatMap(g=>g.items).find(n => n.end ? location.pathname==='/' : location.pathname.startsWith(n.to))
+  const currentRoute = navGroups.flatMap(g=>g.items).find(n => n.end ? location.pathname==='/' : location.pathname.startsWith(n.to))
  
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">
@@ -189,49 +201,53 @@ export default function Layout() {
           <div className="flex items-center gap-2 text-xs text-gray-500">
             <Building size={12} className="text-gray-400"/>
             <ChevronRight size={10} className="text-gray-300"/>
-            <span className="font-semibold text-gray-800">{currentRoute?.label || 'Dashboard'}</span>
+            <span className="font-semibold text-gray-800">{currentRoute?.label || (isCashier ? 'Point of Sale' : 'Dashboard')}</span>
           </div>
  
           <div className="flex-1"/>
  
           {/* Kenya badges */}
-          <div className="hidden xl:flex items-center gap-2">
-            <span className="kenya-badge mpesa-green">📱 M-Pesa Live</span>
-            <span className="kenya-badge kra-red">🇰🇪 eTIMS Ready</span>
-          </div>
+          {!isCashier && (
+            <div className="hidden xl:flex items-center gap-2">
+              <span className="kenya-badge mpesa-green">📱 M-Pesa Live</span>
+              <span className="kenya-badge kra-red">🇰🇪 eTIMS Ready</span>
+            </div>
+          )}
  
           {/* Notifications */}
-          <div className="relative">
-            <button onClick={()=>setShowN(!showNotifs)} className="btn-ghost btn-icon relative">
-              <Bell size={17}/>
-              {notifs.length > 0 && <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full ring-1 ring-white"/>}
-            </button>
-            {showNotifs && (
-              <div className="absolute right-0 top-10 w-80 bg-white border border-gray-100 rounded-xl shadow-xl z-50 anim-scale overflow-hidden">
-                <div className="flex-between px-4 py-3 border-b border-gray-100">
-                  <p className="font-semibold text-sm">Notifications</p>
-                  <button onClick={()=>setShowN(false)} className="text-gray-400 hover:text-gray-600"><X size={14}/></button>
+          {!isCashier && (
+            <div className="relative">
+              <button onClick={()=>setShowN(!showNotifs)} className="btn-ghost btn-icon relative">
+                <Bell size={17}/>
+                {notifs.length > 0 && <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full ring-1 ring-white"/>}
+              </button>
+              {showNotifs && (
+                <div className="absolute right-0 top-10 w-80 bg-white border border-gray-100 rounded-xl shadow-xl z-50 anim-scale overflow-hidden">
+                  <div className="flex-between px-4 py-3 border-b border-gray-100">
+                    <p className="font-semibold text-sm">Notifications</p>
+                    <button onClick={()=>setShowN(false)} className="text-gray-400 hover:text-gray-600"><X size={14}/></button>
+                  </div>
+                  {notifs.length === 0 ? (
+                    <div className="flex-center flex-col py-8 text-gray-400">
+                      <CheckCircle2 size={24} className="mb-2 opacity-30"/>
+                      <p className="text-xs">All clear!</p>
+                    </div>
+                  ) : notifs.map(n => (
+                    <div key={n.id} onClick={()=>{navigate(n.link);setShowN(false)}}
+                      className="flex items-start gap-3 px-4 py-3 border-b border-gray-50 hover:bg-gray-50 cursor-pointer transition-colors">
+                      <div className={`w-7 h-7 rounded-full flex-center flex-shrink-0 ${n.type==='error'?'bg-red-100':n.type==='warning'?'bg-amber-100':'bg-blue-100'}`}>
+                        <AlertCircle size={13} className={n.type==='error'?'text-red-600':n.type==='warning'?'text-amber-600':'text-blue-600'}/>
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-800 font-medium">{n.msg}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">{timeAgo(n.time)}</p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                {notifs.length === 0 ? (
-                  <div className="flex-center flex-col py-8 text-gray-400">
-                    <CheckCircle2 size={24} className="mb-2 opacity-30"/>
-                    <p className="text-xs">All clear!</p>
-                  </div>
-                ) : notifs.map(n => (
-                  <div key={n.id} onClick={()=>{navigate(n.link);setShowN(false)}}
-                    className="flex items-start gap-3 px-4 py-3 border-b border-gray-50 hover:bg-gray-50 cursor-pointer transition-colors">
-                    <div className={`w-7 h-7 rounded-full flex-center flex-shrink-0 ${n.type==='error'?'bg-red-100':n.type==='warning'?'bg-amber-100':'bg-blue-100'}`}>
-                      <AlertCircle size={13} className={n.type==='error'?'text-red-600':n.type==='warning'?'text-amber-600':'text-blue-600'}/>
-                    </div>
-                    <div>
-                      <p className="text-xs text-gray-800 font-medium">{n.msg}</p>
-                      <p className="text-xs text-gray-400 mt-0.5">{timeAgo(n.time)}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
  
           <div className="w-7 h-7 bg-blue-600 rounded-full flex-center text-white text-xs font-bold cursor-pointer" title={user?.name}>
             {getInitials(user?.name)}

@@ -39,7 +39,7 @@ function LoginForm({ onForgot }) {
       setModal({ isOpen: false })
       setAuth(res.token, res.user, res.tenant)
       toast.success('Welcome back, ' + res.user.name.split(' ')[0] + '!')
-      navigate('/')
+      navigate(res.user?.role === 'CASHIER' ? '/retail' : '/')
     } catch (err) {
       setModal({ isOpen: false })
       const msg = (err.error || err.message || err.toString() || 'Login failed').toLowerCase()
@@ -47,8 +47,8 @@ function LoginForm({ onForgot }) {
         setErrors({ password: 'Incorrect email or password' })
         setBanner({ type: 'error', message: 'Login failed — please check your email and password.' })
       } else if (msg.includes('disabled') || msg.includes('suspended')) {
-        setModal({ isOpen: true, type: 'warning', title: 'Account Suspended',
-          message: 'Your account has been suspended. Contact support to restore access.',
+        setModal({ isOpen: true, type: 'warning', title: 'Account Disabled',
+          message: 'Your account has been disabled. Contact your business administrator to restore access.',
           confirmText: 'Contact Support', cancelText: 'Close',
           onConfirm: () => { window.open('mailto:support@biashara.co.ke'); setModal({ isOpen: false }) },
           onCancel: () => setModal({ isOpen: false }) })

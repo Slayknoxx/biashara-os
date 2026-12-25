@@ -44,10 +44,10 @@ router.get('/', async (req, res) => {
       ? Math.round(((total - lastMonth) / lastMonth) * 100)
       : (total > 0 ? 100 : 0);
 
-    const lowStockProducts = products
+    const allLowStock = products
       .filter(p => (p.stock || 0) <= (p.lowStockAt || 10))
-      .sort((a, b) => (a.stock || 0) - (b.stock || 0))
-      .slice(0, 10);
+      .sort((a, b) => (a.stock || 0) - (b.stock || 0));
+    const lowStockProducts = allLowStock.slice(0, 10);
 
     res.json({
       success: true,
@@ -78,7 +78,7 @@ router.get('/', async (req, res) => {
         inventory: {
           totalProducts: products.length,
           lowStockProducts,
-          lowStockCount: lowStockProducts.length,
+          lowStockCount: allLowStock.length,
           stockValue: products.reduce((s, p) => s + (p.stock || 0) * (p.buyingPrice || 0), 0)
         },
         payroll: payroll ? { id: payroll.id, status: payroll.status, netTotal: payroll.totalNet, month: payroll.month, year: payroll.year } : null,

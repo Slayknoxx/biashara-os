@@ -5,6 +5,14 @@ const prisma = new PrismaClient();
 
 const tenantOf = (req) => req.tenantId || req.tenant?.id;
 const COMPLETED = ['COMPLETED', 'completed'];
+const cleanText = (v) => (typeof v === 'string' ? v.trim() : v);
+
+function parsePeriod(month, year) {
+  const m = parseInt(month, 10);
+  const y = parseInt(year, 10);
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y < 2000 || y > 2100) return null;
+  return { m, y, start: new Date(y, m - 1, 1), end: new Date(y, m, 0, 23, 59, 59, 999) };
+}
 
 // ─── CHART OF ACCOUNTS ───────────────────────────────────────────────────────
 router.get('/accounts', async (req, res) => {
@@ -17,15 +25,19 @@ router.get('/accounts', async (req, res) => {
 router.post('/accounts', async (req, res) => {
   try {
     const b = req.body || {};
-    if (!b.code || !b.name || !b.type) return res.status(400).json({ success: false, error: 'code, name and type are required' });
+    if (!cleanText(b.code) || !cleanText(b.name) || !cleanText(b.type)) return res.status(400).json({ success: false, error: 'code, name and type are required' });
+    const balance = b.balance === undefined || b.balance === null || b.balance === '' ? 0 : Number(b.balance);
+    if (!Number.isFinite(balance)) {
+      return res.status(400).json({ success: false, error: 'Balance must be a valid number' });
+    }
     const a = await prisma.account.create({
       data: {
         tenantId: tenantOf(req),
-        code: String(b.code),
-        name: b.name,
-        type: b.type,
-        description: b.description || null,
-        balance: Number(b.balance || 0),
+        code: cleanText(String(b.code)),
+        name: cleanText(b.name),
+        type: cleanText(b.type),
+        description: cleanText(b.description || '') || null,
+        balance,
         isActive: true
       }
     });
@@ -45,11 +57,19 @@ router.get('/expenses', async (req, res) => {
     if (category) where.category = category;
     if (from || to) {
       where.createdAt = {};
-      if (from) where.createdAt.gte = new Date(from);
-      if (to) where.createdAt.lte = /^\d{4}-\d{2}-\d{2}$/.test(String(to)) ? new Date(`${to}T23:59:59.999`) : new Date(to);
+      if (from) {
+        const fromDate = new Date(from);
+        if (Number.isNaN(fromDate.getTime())) return res.status(400).json({ success: false, error: 'Invalid from date' });
+        where.createdAt.gte = fromDate;
+      }
+      if (to) {
+        const toDate = /^\d{4}-\d{2}-\d{2}$/.test(String(to)) ? new Date(`${to}T23:59:59.999`) : new Date(to);
+        if (Number.isNaN(toDate.getTime())) return res.status(400).json({ success: false, error: 'Invalid to date' });
+        where.createdAt.lte = toDate;
+      }
     }
-    const take = parseInt(limit) || 50;
-    const currentPage = parseInt(page) || 1;
+    const take = Math.min(500, Math.max(1, parseInt(limit) || 50));
+    const currentPage = Math.max(1, parseInt(page) || 1);
     const [expenses, total, summaryRaw] = await Promise.all([
       prisma.expense.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip: (currentPage - 1) * take }),
       prisma.expense.count({ where }),
@@ -73,20 +93,31 @@ router.get('/expenses', async (req, res) => {
 router.post('/expenses', async (req, res) => {
   try {
     const b = req.body || {};
-    if (!b.category || !b.description || b.amount === undefined) {
+    if (!cleanText(b.category) || !cleanText(b.description) || b.amount === undefined || b.amount === null || b.amount === '') {
       return res.status(400).json({ success: false, error: 'category, description and amount are required' });
+    }
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return res.status(400).json({ success: false, error: 'Amount must be a non-negative number' });
+    }
+    let recurringDay = null;
+    if (b.recurringDay !== undefined && b.recurringDay !== null && b.recurringDay !== '') {
+      recurringDay = Number(b.recurringDay);
+      if (!Number.isInteger(recurringDay) || recurringDay < 1 || recurringDay > 31) {
+        return res.status(400).json({ success: false, error: 'Recurring day must be between 1 and 31' });
+      }
     }
     const exp = await prisma.expense.create({
       data: {
         tenantId: tenantOf(req),
-        category: b.category,
-        description: b.description,
-        amount: Number(b.amount),
-        paymentMode: b.paymentMode || 'CASH',
-        vendor: b.vendor || null,
-        receiptUrl: b.receiptUrl || null,
+        category: cleanText(b.category),
+        description: cleanText(b.description),
+        amount,
+        paymentMode: cleanText(b.paymentMode || '') || 'CASH',
+        vendor: cleanText(b.vendor || '') || null,
+        receiptUrl: cleanText(b.receiptUrl || '') || null,
         isRecurring: !!b.isRecurring,
-        recurringDay: b.recurringDay !== undefined && b.recurringDay !== null && b.recurringDay !== '' ? Number(b.recurringDay) : null
+        recurringDay
       }
     });
     res.json({ success: true, data: exp });
@@ -100,14 +131,36 @@ router.patch('/expenses/:id', async (req, res) => {
     if (!existing) return res.status(404).json({ success: false, error: 'Expense not found' });
     const b = req.body || {};
     const data = {};
-    if (b.category !== undefined) data.category = b.category;
-    if (b.description !== undefined) data.description = b.description;
-    if (b.amount !== undefined) data.amount = Number(b.amount);
-    if (b.paymentMode !== undefined) data.paymentMode = b.paymentMode;
-    if (b.vendor !== undefined) data.vendor = b.vendor || null;
-    if (b.receiptUrl !== undefined) data.receiptUrl = b.receiptUrl || null;
+    if (b.category !== undefined) {
+      if (!cleanText(b.category)) return res.status(400).json({ success: false, error: 'Category is required' });
+      data.category = cleanText(b.category);
+    }
+    if (b.description !== undefined) {
+      if (!cleanText(b.description)) return res.status(400).json({ success: false, error: 'Description is required' });
+      data.description = cleanText(b.description);
+    }
+    if (b.amount !== undefined) {
+      const amount = Number(b.amount);
+      if (!Number.isFinite(amount) || amount < 0) {
+        return res.status(400).json({ success: false, error: 'Amount must be a non-negative number' });
+      }
+      data.amount = amount;
+    }
+    if (b.paymentMode !== undefined) data.paymentMode = cleanText(b.paymentMode) || 'CASH';
+    if (b.vendor !== undefined) data.vendor = cleanText(b.vendor || '') || null;
+    if (b.receiptUrl !== undefined) data.receiptUrl = cleanText(b.receiptUrl || '') || null;
     if (b.isRecurring !== undefined) data.isRecurring = !!b.isRecurring;
-    if (b.recurringDay !== undefined) data.recurringDay = b.recurringDay === null || b.recurringDay === '' ? null : Number(b.recurringDay);
+    if (b.recurringDay !== undefined) {
+      if (b.recurringDay === null || b.recurringDay === '') {
+        data.recurringDay = null;
+      } else {
+        const day = Number(b.recurringDay);
+        if (!Number.isInteger(day) || day < 1 || day > 31) {
+          return res.status(400).json({ success: false, error: 'Recurring day must be between 1 and 31' });
+        }
+        data.recurringDay = day;
+      }
+    }
     const e = await prisma.expense.update({ where: { id: existing.id }, data });
     res.json({ success: true, data: e });
   } catch (e) { res.status(400).json({ success: false, error: e.message }); }
@@ -127,15 +180,16 @@ router.delete('/expenses/:id', async (req, res) => {
 router.get('/reports/pnl', async (req, res) => {
   try {
     const { month, year } = req.query;
-    const m = parseInt(month) - 1, y = parseInt(year);
-    const start = new Date(y, m, 1), end = new Date(y, m + 1, 0, 23, 59, 59);
+    const period = parsePeriod(month, year);
+    if (!period) return res.status(400).json({ success: false, error: 'Valid month (1-12) and year are required' });
+    const { m, y, start, end } = period;
     const tenantId = tenantOf(req);
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     const [sales, expensesRaw, payroll, rentPayments] = await Promise.all([
       prisma.sale.aggregate({ where: { tenantId, createdAt: { gte: start, lte: end }, status: { in: COMPLETED } }, _sum: { total: true, vatAmount: true }, _count: true }),
       prisma.expense.groupBy({ by: ['category'], where: { tenantId, createdAt: { gte: start, lte: end } }, _sum: { amount: true }, _count: { _all: true } }),
-      prisma.payroll.findFirst({ where: { tenantId, month: parseInt(month), year: parseInt(year) } }),
+      prisma.payroll.findFirst({ where: { tenantId, month: m, year: y } }),
       prisma.rentPayment.aggregate({ where: { paidAt: { gte: start, lte: end }, lease: { unit: { property: { tenantId } } } }, _sum: { amount: true }, _count: true }).catch(() => ({ _sum: { amount: 0 }, _count: 0 })),
     ]);
 
@@ -162,7 +216,7 @@ router.get('/reports/pnl', async (req, res) => {
 
     res.json({
       success: true, data: {
-        period: MONTHS[m] + ' ' + y,
+        period: MONTHS[m - 1] + ' ' + y,
         revenue, expenses: { breakdown: expBreakdown, operations: totalOpex, payroll: payrollCost, total: totalCosts },
         grossProfit, netProfit,
         grossMargin: revenue.netRevenue > 0 ? parseFloat((grossProfit / revenue.netRevenue * 100).toFixed(1)) : 0,
@@ -177,33 +231,49 @@ router.get('/reports/pnl', async (req, res) => {
 router.get('/reports/vat', async (req, res) => {
   try {
     const { month, year } = req.query;
-    const m = parseInt(month) - 1, y = parseInt(year);
-    const start = new Date(y, m, 1), end = new Date(y, m + 1, 0, 23, 59, 59);
+    const period = parsePeriod(month, year);
+    if (!period) return res.status(400).json({ success: false, error: 'Valid month (1-12) and year are required' });
+    const { m, y, start, end } = period;
     const tenantId = tenantOf(req);
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     const saleWhere = { sale: { tenantId, createdAt: { gte: start, lte: end }, status: { in: COMPLETED } } };
-    const [sales16, sales0, purchases] = await Promise.all([
-      prisma.saleItem.aggregate({ where: { ...saleWhere, vatRate: { gt: 0 } }, _sum: { subtotal: true, qty: true } }),
-      prisma.saleItem.aggregate({ where: { ...saleWhere, vatRate: 0 }, _sum: { subtotal: true } }),
+    const [vatGroups, purchases] = await Promise.all([
+      prisma.saleItem.groupBy({
+        by: ['vatRate'],
+        where: saleWhere,
+        _sum: { subtotal: true, qty: true }
+      }),
       prisma.purchaseOrder.aggregate({ where: { tenantId, createdAt: { gte: start, lte: end }, status: { not: 'CANCELLED' } }, _sum: { taxAmount: true, subtotal: true } }).catch(() => ({ _sum: { taxAmount: 0, subtotal: 0 } }))
     ]);
 
-    const taxableSales = sales16._sum.subtotal || 0;
-    const outputVat = parseFloat((taxableSales * 16 / 116).toFixed(2));
-    const exemptSales = sales0._sum.subtotal || 0;
+    let taxableSalesRaw = 0;
+    let exemptSales = 0;
+    let outputVatRaw = 0;
+    for (const g of vatGroups) {
+      const subtotal = g._sum.subtotal || 0;
+      const rate = Number(g.vatRate) || 0;
+      if (rate > 0) {
+        taxableSalesRaw += subtotal;
+        outputVatRaw += subtotal * rate / (100 + rate);
+      } else {
+        exemptSales += subtotal;
+      }
+    }
+    const taxableSales = parseFloat(taxableSalesRaw.toFixed(2));
+    const outputVat = parseFloat(outputVatRaw.toFixed(2));
     const inputVat = purchases._sum.taxAmount || 0;
-    const vatPayable = Math.max(0, outputVat - inputVat);
-    const vatRefund = inputVat > outputVat ? inputVat - outputVat : 0;
+    const vatPayable = Math.max(0, parseFloat((outputVat - inputVat).toFixed(2)));
+    const vatRefund = inputVat > outputVat ? parseFloat((inputVat - outputVat).toFixed(2)) : 0;
 
     res.json({
       success: true, data: {
-        period: MONTHS[m] + ' ' + y,
+        period: MONTHS[m - 1] + ' ' + y,
         taxableSales, outputVat, exemptSales,
         purchases: { subtotal: purchases._sum.subtotal || 0, inputVat },
         vatPayable, vatRefund,
-        filingDeadline: new Date(y, m + 2, 20).toISOString().split('T')[0],
-        kraNote: 'File VAT return on iTax by 20th ' + MONTHS[(m + 1) % 12]
+        filingDeadline: new Date(y, m, 20).toISOString().split('T')[0],
+        kraNote: 'File VAT return on iTax by 20th ' + MONTHS[m % 12]
       }
     });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
@@ -244,9 +314,13 @@ router.get('/taxes', async (req, res) => {
 router.post('/taxes', async (req, res) => {
   try {
     const b = req.body || {};
-    if (!b.name || b.rate === undefined) return res.status(400).json({ success: false, error: 'name and rate are required' });
+    if (!cleanText(b.name) || b.rate === undefined || b.rate === null || b.rate === '') return res.status(400).json({ success: false, error: 'name and rate are required' });
+    const rate = Number(b.rate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      return res.status(400).json({ success: false, error: 'Tax rate must be between 0 and 100' });
+    }
     const tax = await prisma.tax.create({
-      data: { tenantId: tenantOf(req), name: b.name, rate: Number(b.rate), type: b.type || null, isActive: true }
+      data: { tenantId: tenantOf(req), name: cleanText(b.name), rate, type: cleanText(b.type || '') || null, isActive: true }
     });
     res.json({ success: true, data: tax });
   } catch (e) { res.status(400).json({ success: false, error: e.message }); }

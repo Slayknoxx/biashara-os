@@ -5,8 +5,26 @@ const prisma = new PrismaClient();
 
 const tenantOf = (req) => req.tenantId || req.tenant?.id;
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const cleanText = (v) => (typeof v === 'string' ? v.trim() : v);
+const toNumber = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
 const IN_TYPES = ['PURCHASE', 'RETURN_IN', 'ADJUSTMENT_IN', 'OPENING_STOCK'];
 const OUT_TYPES = ['SALE', 'RETURN', 'ADJUSTMENT_OUT', 'DAMAGE'];
+
+async function findDuplicateSku(tenantId, sku, excludeId) {
+  const clean = String(sku || '').trim();
+  if (!clean) return null;
+  return prisma.product.findFirst({
+    where: {
+      tenantId,
+      isActive: true,
+      sku: { equals: clean, mode: 'insensitive' },
+      ...(excludeId ? { NOT: { id: excludeId } } : {})
+    }
+  });
+}
 
 // ─── WAREHOUSES ───────────────────────────────────────────────────────────────
 router.get('/warehouses', async (req, res) => {
@@ -53,28 +71,31 @@ router.patch('/warehouses/:id', async (req, res) => {
 router.get('/products', async (req, res) => {
   try {
     const { search, category, lowStock, page = 1, limit = 50 } = req.query;
-    const where = { tenantId: tenantOf(req), isActive: true };
-    if (category) where.category = category;
-    if (search) where.OR = [
+    const baseWhere = { tenantId: tenantOf(req), isActive: true };
+    if (category) baseWhere.category = category;
+    if (search) baseWhere.OR = [
       { name: { contains: search, mode: 'insensitive' } },
       { sku: { contains: search, mode: 'insensitive' } },
       { barcode: { contains: search, mode: 'insensitive' } }
     ];
-    const take = parseInt(limit) || 50;
-    const currentPage = parseInt(page) || 1;
+    const take = Math.min(500, Math.max(1, parseInt(limit) || 50));
+    const currentPage = Math.max(1, parseInt(page) || 1);
+    if (lowStock === 'true') {
+      const all = await prisma.product.findMany({ where: baseWhere, orderBy: { name: 'asc' } });
+      const filtered = all.filter(p => (p.stock || 0) <= (p.lowStockAt || 10));
+      const result = filtered.slice((currentPage - 1) * take, currentPage * take);
+      return res.json({ success: true, data: result, total: filtered.length });
+    }
     const [products, total] = await Promise.all([
       prisma.product.findMany({
-        where,
+        where: baseWhere,
         orderBy: { name: 'asc' },
         take,
         skip: (currentPage - 1) * take
       }),
-      prisma.product.count({ where })
+      prisma.product.count({ where: baseWhere })
     ]);
-    const result = lowStock === 'true'
-      ? products.filter(p => (p.stock || 0) <= (p.lowStockAt || 10))
-      : products;
-    res.json({ success: true, data: result, total });
+    res.json({ success: true, data: products, total });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -82,25 +103,31 @@ router.post('/products', async (req, res) => {
   try {
     const tenantId = tenantOf(req);
     const b = req.body || {};
-    if (!b.name) return res.status(400).json({ success: false, error: 'Product name is required' });
-    const sellingPrice = Number(b.sellingPrice ?? b.price ?? 0);
-    const openingStock = Math.round(Number(b.stock || 0));
+    const name = cleanText(b.name || '');
+    if (!name) return res.status(400).json({ success: false, error: 'Product name is required' });
+    const sku = cleanText(b.sku || '') || null;
+    const duplicate = await findDuplicateSku(tenantId, sku);
+    if (duplicate) {
+      return res.status(400).json({ success: false, error: `SKU "${sku}" already exists in your product list` });
+    }
+    const sellingPrice = Math.max(0, toNumber(b.sellingPrice ?? b.price ?? 0));
+    const openingStock = Math.max(0, Math.round(toNumber(b.stock ?? b.openingStock ?? 0)));
     const product = await prisma.$transaction(async (tx) => {
       const p = await tx.product.create({
         data: {
           tenantId,
-          name: b.name,
-          sku: b.sku || null,
-          barcode: b.barcode || null,
-          description: b.description || null,
-          category: b.category || 'General',
-          unit: b.unit || 'pcs',
-          buyingPrice: Number(b.buyingPrice || 0),
+          name,
+          sku,
+          barcode: cleanText(b.barcode || '') || null,
+          description: cleanText(b.description || '') || null,
+          category: cleanText(b.category || '') || 'General',
+          unit: cleanText(b.unit || '') || 'pcs',
+          buyingPrice: Math.max(0, toNumber(b.buyingPrice ?? 0)),
           sellingPrice,
           price: sellingPrice,
-          vatRate: Number(b.vatRate ?? 16),
+          vatRate: Math.min(100, Math.max(0, toNumber(b.vatRate ?? 16))),
           stock: openingStock,
-          lowStockAt: Math.round(Number(b.lowStockAt ?? 10)),
+          lowStockAt: Math.max(0, Math.round(toNumber(b.lowStockAt ?? 10))),
           isActive: true
         }
       });
@@ -125,23 +152,50 @@ router.patch('/products/:id', async (req, res) => {
     if (!existing) return res.status(404).json({ success: false, error: 'Product not found' });
     const b = req.body || {};
     const data = {};
-    if (b.name !== undefined) data.name = b.name;
-    if (b.sku !== undefined) data.sku = b.sku || null;
-    if (b.barcode !== undefined) data.barcode = b.barcode || null;
-    if (b.description !== undefined) data.description = b.description || null;
-    if (b.category !== undefined) data.category = b.category || 'General';
-    if (b.unit !== undefined) data.unit = b.unit || 'pcs';
-    if (b.buyingPrice !== undefined) data.buyingPrice = Number(b.buyingPrice || 0);
+    if (b.name !== undefined) {
+      const name = cleanText(b.name || '');
+      if (!name) return res.status(400).json({ success: false, error: 'Product name is required' });
+      data.name = name;
+    }
+    if (b.sku !== undefined) {
+      const sku = cleanText(b.sku || '') || null;
+      if (sku && sku.toLowerCase() !== String(existing.sku || '').toLowerCase()) {
+        const duplicate = await findDuplicateSku(tenantId, sku, existing.id);
+        if (duplicate) {
+          return res.status(400).json({ success: false, error: `SKU "${sku}" already exists in your product list` });
+        }
+      }
+      data.sku = sku;
+    }
+    if (b.barcode !== undefined) data.barcode = cleanText(b.barcode || '') || null;
+    if (b.description !== undefined) data.description = cleanText(b.description || '') || null;
+    if (b.category !== undefined) data.category = cleanText(b.category || '') || 'General';
+    if (b.unit !== undefined) data.unit = cleanText(b.unit || '') || 'pcs';
+    if (b.buyingPrice !== undefined) data.buyingPrice = Math.max(0, toNumber(b.buyingPrice ?? 0));
     if (b.sellingPrice !== undefined || b.price !== undefined) {
-      const sellingPrice = Number(b.sellingPrice ?? b.price ?? 0);
+      const sellingPrice = Math.max(0, toNumber(b.sellingPrice ?? b.price ?? 0));
       data.sellingPrice = sellingPrice;
       data.price = sellingPrice;
     }
-    if (b.vatRate !== undefined) data.vatRate = Number(b.vatRate || 0);
-    if (b.stock !== undefined) data.stock = Math.round(Number(b.stock || 0));
-    if (b.lowStockAt !== undefined) data.lowStockAt = Math.round(Number(b.lowStockAt || 0));
+    if (b.vatRate !== undefined) data.vatRate = Math.min(100, Math.max(0, toNumber(b.vatRate ?? 0)));
+    if (b.stock !== undefined) data.stock = Math.max(0, Math.round(toNumber(b.stock ?? 0)));
+    if (b.lowStockAt !== undefined) data.lowStockAt = Math.max(0, Math.round(toNumber(b.lowStockAt ?? 0)));
     if (b.isActive !== undefined) data.isActive = !!b.isActive;
-    const product = await prisma.product.update({ where: { id: existing.id }, data });
+    const stockDelta = data.stock !== undefined ? data.stock - (existing.stock || 0) : 0;
+    const product = await prisma.$transaction(async (tx) => {
+      const updated = await tx.product.update({ where: { id: existing.id }, data });
+      if (stockDelta !== 0) {
+        await tx.stockMovement.create({
+          data: {
+            productId: existing.id,
+            type: stockDelta > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+            qty: Math.abs(stockDelta),
+            reason: 'Product edit'
+          }
+        });
+      }
+      return updated;
+    });
     res.json({ success: true, data: product });
   } catch (err) {
     if (err.code === 'P2002') return res.status(400).json({ success: false, error: 'SKU already exists' });
@@ -163,31 +217,45 @@ router.delete('/products/:id', async (req, res) => {
 router.post('/stock/adjust', async (req, res) => {
   try {
     const tenantId = tenantOf(req);
-    const { productId, qty, type = 'ADJUSTMENT_IN', notes } = req.body;
+    const { productId, qty, notes } = req.body || {};
+    const type = req.body?.type || 'ADJUSTMENT_IN';
     if (!productId || qty === undefined) return res.status(400).json({ success: false, error: 'productId and qty required' });
+    if (![...IN_TYPES, ...OUT_TYPES].includes(type)) {
+      return res.status(400).json({ success: false, error: 'Invalid stock movement type' });
+    }
+    const rawQty = Number(qty);
+    if (!Number.isFinite(rawQty) || Math.round(rawQty) <= 0) {
+      return res.status(400).json({ success: false, error: 'qty must be a positive number' });
+    }
     const product = await prisma.product.findFirst({ where: { id: productId, tenantId } });
     if (!product) return res.status(404).json({ success: false, error: 'Product not found' });
-    const movementType = IN_TYPES.includes(type) || OUT_TYPES.includes(type) ? type : 'ADJUSTMENT';
-    const quantity = Math.abs(Math.round(Number(qty)));
+    const movementType = type;
+    const quantity = Math.round(rawQty);
 
     const updated = await prisma.$transaction(async (tx) => {
+      const current = await tx.product.findFirst({ where: { id: productId, tenantId } });
+      if (!current) {
+        const err = new Error('Product not found');
+        err.status = 404;
+        throw err;
+      }
       let newStock;
       if (movementType === 'OPENING_STOCK') {
         newStock = quantity;
       } else if (IN_TYPES.includes(movementType)) {
-        newStock = (product.stock || 0) + quantity;
+        newStock = (current.stock || 0) + quantity;
       } else {
-        newStock = Math.max(0, (product.stock || 0) - quantity);
+        newStock = Math.max(0, (current.stock || 0) - quantity);
       }
-      const p = await tx.product.update({ where: { id: product.id }, data: { stock: newStock } });
+      const p = await tx.product.update({ where: { id: current.id }, data: { stock: newStock } });
       await tx.stockMovement.create({
-        data: { productId: product.id, type: movementType, qty: quantity, reason: notes || movementType }
+        data: { productId: current.id, type: movementType, qty: quantity, reason: notes || movementType }
       });
       return p;
     });
 
     res.json({ success: true, message: 'Stock adjusted', data: updated, newStock: updated.stock, productName: updated.name });
-  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ success: false, error: err.message }); }
 });
 
 // ─── STOCK MOVEMENTS ─────────────────────────────────────────────────────────
@@ -197,9 +265,15 @@ router.get('/stock/movements', async (req, res) => {
     const { productId, type, page = 1, limit = 50 } = req.query;
     const where = { product: { tenantId } };
     if (productId) where.productId = productId;
-    if (type) where.type = type;
-    const take = parseInt(limit) || 50;
-    const currentPage = parseInt(page) || 1;
+    if (type) {
+      const allowedTypes = [...IN_TYPES, ...OUT_TYPES, 'ADJUSTMENT'];
+      if (!allowedTypes.includes(type)) {
+        return res.status(400).json({ success: false, error: 'Invalid stock movement type' });
+      }
+      where.type = type;
+    }
+    const take = Math.min(500, Math.max(1, parseInt(limit) || 50));
+    const currentPage = Math.max(1, parseInt(page) || 1);
     const [movements, total] = await Promise.all([
       prisma.stockMovement.findMany({
         where,
@@ -229,18 +303,30 @@ router.post('/suppliers', async (req, res) => {
   try {
     const tenantId = tenantOf(req);
     const b = req.body || {};
-    if (!b.name) return res.status(400).json({ success: false, error: 'Supplier name is required' });
-    const count = await prisma.supplier.count({ where: { tenantId } });
+    const name = cleanText(b.name || '');
+    if (!name) return res.status(400).json({ success: false, error: 'Supplier name is required' });
+    let code = cleanText(b.code || '') || '';
+    if (!code) {
+      const existingCodes = await prisma.supplier.findMany({
+        where: { tenantId, code: { startsWith: 'SUP-' } },
+        select: { code: true }
+      });
+      const max = existingCodes.reduce((m, s) => {
+        const match = /^SUP-(\d+)$/.exec(s.code || '');
+        return match ? Math.max(m, parseInt(match[1], 10)) : m;
+      }, 0);
+      code = 'SUP-' + String(max + 1).padStart(4, '0');
+    }
     const supplier = await prisma.supplier.create({
       data: {
         tenantId,
-        code: b.code || 'SUP-' + String(count + 1).padStart(4, '0'),
-        name: b.name,
-        phone: b.phone || '',
-        email: b.email || null,
-        address: b.address || null,
-        kraPin: b.kraPin || null,
-        contactName: b.contactName || null,
+        code,
+        name,
+        phone: cleanText(b.phone || '') || '',
+        email: cleanText(b.email || '') || null,
+        address: cleanText(b.address || '') || null,
+        kraPin: cleanText(b.kraPin || '') || null,
+        contactName: cleanText(b.contactName || '') || null,
         paymentTerms: b.paymentTerms !== undefined && b.paymentTerms !== null && b.paymentTerms !== '' ? String(b.paymentTerms) : null
       }
     });
@@ -311,6 +397,25 @@ router.post('/purchase-orders', async (req, res) => {
       if (!item.productId || !productMap[item.productId]) {
         return res.status(400).json({ success: false, error: `Product not found: ${item.productId || 'unknown'}` });
       }
+      const qty = Number(item.qty);
+      const unitCost = Number(item.unitCost);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return res.status(400).json({ success: false, error: 'Item quantity must be greater than 0' });
+      }
+      if (!Number.isFinite(unitCost) || unitCost < 0) {
+        return res.status(400).json({ success: false, error: 'Item unit cost must be a non-negative number' });
+      }
+      const taxRate = Number(item.taxRate || 0);
+      if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+        return res.status(400).json({ success: false, error: 'Item tax rate must be between 0 and 100' });
+      }
+    }
+    let parsedExpectedDate = null;
+    if (expectedDate) {
+      parsedExpectedDate = new Date(expectedDate);
+      if (Number.isNaN(parsedExpectedDate.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid expected date' });
+      }
     }
 
     const subtotal = round2(items.reduce((s, i) => s + Number(i.qty) * Number(i.unitCost), 0));
@@ -336,7 +441,7 @@ router.post('/purchase-orders', async (req, res) => {
         balance: total,
         amountPaid: 0,
         notes: notes || '',
-        expectedDate: expectedDate ? new Date(expectedDate) : null,
+        expectedDate: parsedExpectedDate,
         orderDate: new Date(),
         items: {
           create: items.map(i => {
@@ -371,18 +476,23 @@ router.patch('/purchase-orders/:id/receive', async (req, res) => {
     });
     if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
     if (order.status === 'RECEIVED') return res.status(400).json({ success: false, error: 'Already received' });
+    if (order.status === 'CANCELLED') return res.status(400).json({ success: false, error: 'Cannot receive a cancelled order' });
 
     await prisma.$transaction(async (tx) => {
       for (const item of order.items) {
         if (!item.productId) continue;
         const qty = Math.max(0, Math.round(Number(item.qty)));
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stock: { increment: qty }, buyingPrice: item.unitCost }
-        });
-        await tx.stockMovement.create({
-          data: { productId: item.productId, type: 'PURCHASE', qty, reason: 'PO: ' + order.poNumber }
-        });
+        if (qty > 0) {
+          const updatedProduct = await tx.product.updateMany({
+            where: { id: item.productId, tenantId },
+            data: { stock: { increment: qty }, buyingPrice: item.unitCost }
+          });
+          if (updatedProduct.count > 0) {
+            await tx.stockMovement.create({
+              data: { productId: item.productId, type: 'PURCHASE', qty, reason: 'PO: ' + order.poNumber }
+            });
+          }
+        }
         await tx.purchaseOrderItem.update({
           where: { id: item.id },
           data: { receivedQty: item.qty }
@@ -405,12 +515,36 @@ router.patch('/purchase-orders/:id', async (req, res) => {
     if (!existing) return res.status(404).json({ success: false, error: 'Order not found' });
     const b = req.body || {};
     const data = {};
-    if (b.status !== undefined) data.status = b.status;
+    if (b.status !== undefined) {
+      const allowedStatuses = ['DRAFT', 'ORDERED', 'CANCELLED'];
+      if (b.status === 'RECEIVED') {
+        return res.status(400).json({ success: false, error: 'Use the receive endpoint to mark an order received' });
+      }
+      if (!allowedStatuses.includes(b.status)) {
+        return res.status(400).json({ success: false, error: 'Invalid order status' });
+      }
+      if (existing.status === 'RECEIVED') {
+        return res.status(400).json({ success: false, error: 'Received orders cannot be changed' });
+      }
+      data.status = b.status;
+    }
     if (b.notes !== undefined) data.notes = b.notes;
-    if (b.expectedDate !== undefined) data.expectedDate = b.expectedDate ? new Date(b.expectedDate) : null;
+    if (b.expectedDate !== undefined) {
+      if (!b.expectedDate) {
+        data.expectedDate = null;
+      } else {
+        const d = new Date(b.expectedDate);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ success: false, error: 'Invalid expected date' });
+        data.expectedDate = d;
+      }
+    }
     if (b.amountPaid !== undefined) {
-      data.amountPaid = Number(b.amountPaid || 0);
-      data.balance = Math.max(0, existing.total - data.amountPaid);
+      const amountPaid = Number(b.amountPaid);
+      if (!Number.isFinite(amountPaid) || amountPaid < 0) {
+        return res.status(400).json({ success: false, error: 'amountPaid must be a non-negative number' });
+      }
+      data.amountPaid = amountPaid;
+      data.balance = Math.max(0, round2(existing.total - amountPaid));
     }
     const order = await prisma.purchaseOrder.update({ where: { id: existing.id }, data });
     res.json({ success: true, data: order });

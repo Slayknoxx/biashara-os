@@ -426,8 +426,11 @@ function Defaulters() {
                 <td className="mono text-xs">{d.tenantPhone}</td>
                 <td>{d.unitNo}</td>
                 <td>{d.property}</td>
-                <td className="font-bold text-red-700">{formatKES(d.rentAmount)}</td>
-                <td><button className="btn-sm btn-warning">Call</button></td>
+                <td className="font-bold text-red-700">
+                  {formatKES(d.totalOwed ?? d.rentAmount)}
+                  {d.monthsOwed > 1 && <span className="block text-[10px] font-medium text-gray-400">{d.monthsOwed} months</span>}
+                </td>
+                <td><a href={'tel:' + d.tenantPhone} className="btn-sm btn-warning">Call</a></td>
               </tr>
             ))}
           </tbody>

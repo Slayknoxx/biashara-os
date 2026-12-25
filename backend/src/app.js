@@ -12,7 +12,7 @@ const cron = require('node-cron');
 
 const logger = require('./config/logger');
 const { errorHandler } = require('./middleware/errorHandler');
-const { authenticate } = require('./middleware/auth');
+const { authenticate, denyCashier, requireRoles } = require('./middleware/auth');
 const { requireModule } = require('./middleware/moduleAccess');
 const { ensureBundleCatalog } = require('./lib/bundles');
 
@@ -31,9 +31,13 @@ const allowedOrigins = [
   'http://127.0.0.1:5173'
 ].filter(Boolean);
 
+// Allow the configured frontend, known deployments, and any local/LAN dev origin
+// (so the app can be opened from another PC on the same network).
+const isLocalOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/i.test(origin || '');
+
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    if (!origin || allowedOrigins.includes(origin) || isLocalOrigin(origin)) return callback(null, true);
     return callback(null, false);
   },
   credentials: true,
@@ -59,20 +63,21 @@ app.use('/api/mpesa', require('./routes/mpesa'));
 app.use('/api/bundles', require('./routes/bundles'));
 
 // Protected routes
-app.use('/api/crm', authenticate, require('./routes/crm'));
-app.use('/api/inventory', authenticate, require('./routes/inventory'));
-app.use('/api/rentals', authenticate, requireModule('rentals'), require('./routes/rentals'));
-app.use('/api/finance', authenticate, require('./routes/finance'));
+app.use('/api/users', authenticate, requireRoles('OWNER', 'MANAGER'), require('./routes/users'));
+app.use('/api/crm', authenticate, denyCashier, require('./routes/crm'));
+app.use('/api/inventory', authenticate, denyCashier, require('./routes/inventory'));
+app.use('/api/rentals', authenticate, denyCashier, requireModule('rentals'), require('./routes/rentals'));
+app.use('/api/finance', authenticate, denyCashier, require('./routes/finance'));
 app.use('/api/retail', authenticate, requireModule('retail'), require('./routes/retail'));
-app.use('/api/payroll', authenticate, requireModule('payroll'), require('./routes/payroll'));
+app.use('/api/payroll', authenticate, denyCashier, requireModule('payroll'), require('./routes/payroll'));
 app.use('/api', authenticate, require('./routes/apiRoutes'));
-app.use('/api/invoices', authenticate, require('./routes/invoice'));
-app.use('/api/dashboard', authenticate, require('./routes/dashboard'));
+app.use('/api/invoices', authenticate, denyCashier, require('./routes/invoice'));
+app.use('/api/dashboard', authenticate, denyCashier, require('./routes/dashboard'));
 app.use('/api/customers', authenticate, require('./routes/customers'));
-app.use('/api/expenses', authenticate, require('./routes/expenses'));
-app.use('/api/suppliers', authenticate, require('./routes/suppliers'));
-app.use('/api/reports', authenticate, require('./routes/reports'));
-app.use('/api/subscription', authenticate, require('./routes/subscription'));
+app.use('/api/expenses', authenticate, denyCashier, require('./routes/expenses'));
+app.use('/api/suppliers', authenticate, denyCashier, require('./routes/suppliers'));
+app.use('/api/reports', authenticate, denyCashier, require('./routes/reports'));
+app.use('/api/subscription', authenticate, denyCashier, require('./routes/subscription'));
 
 // Health check
 app.get('/health', (req, res) => {

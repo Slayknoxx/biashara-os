@@ -8,6 +8,11 @@ const prisma = new PrismaClient();
 
 const tenantOf = (req) => req.tenantId || req.tenant?.id;
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const cleanText = (v) => (typeof v === 'string' ? v.trim() : (v == null ? '' : String(v).trim()));
+const toNumber = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
 
 function normalizeAllowances(value) {
   if (!value) return { housing: 0, transport: 0, commuter: 0, medical: 0, other: 0 };
@@ -15,7 +20,21 @@ function normalizeAllowances(value) {
     try { value = JSON.parse(value); } catch { return {}; }
   }
   if (typeof value !== 'object' || Array.isArray(value)) return {};
-  return value;
+  const out = {};
+  for (const [key, val] of Object.entries(value)) {
+    out[key] = Math.max(0, toNumber(val, 0));
+  }
+  return out;
+}
+
+async function nextEmployeeNo(tenantId) {
+  const existing = await prisma.employee.findMany({ where: { tenantId }, select: { employeeNo: true } });
+  let max = 0;
+  for (const row of existing) {
+    const match = /^EMP-(\d+)$/i.exec(String(row.employeeNo || '').trim());
+    if (match) max = Math.max(max, parseInt(match[1], 10));
+  }
+  return 'EMP-' + String(max + 1).padStart(4, '0');
 }
 
 function parseDate(value, fallback = null) {
@@ -41,7 +60,21 @@ router.post('/run', async (req, res) => {
     const tenantId = tenantOf(req);
     const month = Number(req.body?.month);
     const year = Number(req.body?.year);
-    if (!month || !year) return res.status(400).json({ success: false, error: 'month and year are required' });
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ success: false, error: 'Month must be between 1 and 12' });
+    }
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      return res.status(400).json({ success: false, error: 'Enter a valid year' });
+    }
+    const existingPayroll = await prisma.payroll.findUnique({
+      where: { tenantId_month_year: { tenantId, month, year } }
+    });
+    if (existingPayroll && existingPayroll.status !== 'DRAFT') {
+      return res.status(400).json({
+        success: false,
+        error: `Payroll for ${month}/${year} is already ${existingPayroll.status.toLowerCase()} and cannot be regenerated`
+      });
+    }
     const employees = await prisma.employee.findMany({ where: { tenantId, isActive: true } });
     if (employees.length === 0) return res.status(400).json({ success: false, error: 'No active employees. Add employees under HR & Payroll → Employees before running payroll.' });
 
@@ -100,6 +133,9 @@ router.post('/calculate', async (req, res) => {
   try {
     const b = req.body || {};
     const basicSalary = Number(b.basicSalary || 0);
+    if (!Number.isFinite(basicSalary) || basicSalary < 0) {
+      return res.status(400).json({ success: false, error: 'Valid basic salary is required' });
+    }
     const a = normalizeAllowances(b.allowances);
     const housingAllowance = Number(a.housing || 0);
     const transportAllowance = Number(a.transport || 0);
@@ -182,6 +218,9 @@ router.patch('/:id/approve', async (req, res) => {
     const tenantId = tenantOf(req);
     const payroll = await prisma.payroll.findFirst({ where: { id: req.params.id, tenantId } });
     if (!payroll) return res.status(404).json({ success: false, error: 'Payroll not found' });
+    if (payroll.status === 'PAID') {
+      return res.status(400).json({ success: false, error: 'Payroll has already been paid' });
+    }
     const updated = await prisma.payroll.update({ where: { id: payroll.id }, data: { status: 'APPROVED' } });
     res.json({ success: true, data: updated });
   } catch (err) { res.status(400).json({ success: false, error: err.message }); }
@@ -190,23 +229,61 @@ router.patch('/:id/approve', async (req, res) => {
 router.post('/disburse', async (req, res) => {
   try {
     const tenantId = tenantOf(req);
-    const { payrollId } = req.body;
+    const { payrollId } = req.body || {};
+    if (!payrollId) return res.status(400).json({ success: false, error: 'payrollId is required' });
     const payroll = await prisma.payroll.findFirst({ where: { id: payrollId, tenantId }, include: { payslips: { include: { employee: true } } } });
     if (!payroll) return res.status(404).json({ success: false, error: 'Payroll not found' });
+    if (payroll.status === 'PAID') {
+      return res.status(400).json({ success: false, error: 'Payroll has already been paid' });
+    }
+    if (payroll.status !== 'APPROVED') {
+      return res.status(400).json({ success: false, error: 'Approve the payroll before disbursing salaries' });
+    }
+    if (!payroll.payslips.length) {
+      return res.status(400).json({ success: false, error: 'Payroll has no payslips to disburse' });
+    }
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const results = [];
+    let sent = 0, failed = 0, skipped = 0, totalDisbursed = 0;
     for (const payslip of payroll.payslips) {
       const phone = payslip.employee.mpesaPhone || payslip.employee.phone;
-      if (!phone) { results.push({ employee: payslip.employee.name, status: 'skipped' }); continue; }
-      const mpesa = await b2cPayment({ phone, amount: payslip.netSalary, remarks: `Salary ${months[payroll.month - 1]} ${payroll.year}` });
+      if (!phone) {
+        skipped += 1;
+        results.push({ employee: payslip.employee.name, status: 'skipped' });
+        continue;
+      }
+      let mpesa = { success: false };
+      try {
+        mpesa = await b2cPayment({ phone, amount: payslip.netSalary, remarks: `Salary ${months[payroll.month - 1]} ${payroll.year}` });
+      } catch (err) {
+        mpesa = { success: false, error: err.message };
+      }
       if (mpesa.success) {
+        sent += 1;
+        totalDisbursed = round2(totalDisbursed + (Number(payslip.netSalary) || 0));
         await prisma.payslip.update({ where: { id: payslip.id }, data: { mpesaRef: mpesa.conversationId } });
         await sendSMS({ tenantId: payroll.tenantId, to: phone, message: templates.payslip((payslip.employee.name || 'Employee').split(' ')[0], payslip.netSalary, months[payroll.month - 1], payroll.year, mpesa.conversationId || 'B2C'), module: 'payroll' }).catch(() => {});
+      } else {
+        failed += 1;
       }
       results.push({ employee: payslip.employee.name, status: mpesa.success ? 'sent' : 'failed' });
     }
-    await prisma.payroll.update({ where: { id: payrollId }, data: { status: 'PAID', processedAt: new Date() } });
-    res.json({ success: true, data: { results, totalDisbursed: payroll.totalNet } });
+    const allSent = sent === payroll.payslips.length;
+    if (allSent) {
+      await prisma.payroll.update({ where: { id: payrollId }, data: { status: 'PAID', processedAt: new Date() } });
+    }
+    res.json({
+      success: true,
+      data: {
+        results,
+        totalDisbursed,
+        sent,
+        failed,
+        skipped,
+        status: allSent ? 'PAID' : 'APPROVED',
+        message: allSent ? 'Payroll paid' : `Disbursement incomplete: ${sent} sent, ${failed} failed, ${skipped} skipped`
+      }
+    });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -242,44 +319,54 @@ router.post('/employees', async (req, res) => {
   try {
     const tenantId = tenantOf(req);
     const b = req.body || {};
-    if (!b.firstName && !b.name) return res.status(400).json({ success: false, error: 'First name is required' });
-    if (b.basicSalary === undefined || b.basicSalary === '' || isNaN(Number(b.basicSalary))) {
+    const firstName = cleanText(b.firstName);
+    const lastName = cleanText(b.lastName);
+    const name = cleanText(b.name) || `${firstName} ${lastName}`.trim();
+    if (!firstName && !name) return res.status(400).json({ success: false, error: 'First name is required' });
+    if (b.basicSalary === undefined || b.basicSalary === '' || !Number.isFinite(Number(b.basicSalary)) || Number(b.basicSalary) < 0) {
       return res.status(400).json({ success: false, error: 'Valid basic salary is required' });
     }
-    const count = await prisma.employee.count({ where: { tenantId } });
-    let employeeNo = b.employeeNo || 'EMP-' + String(count + 1).padStart(4, '0');
-    const existing = await prisma.employee.findUnique({ where: { tenantId_employeeNo: { tenantId, employeeNo } } });
-    if (existing) employeeNo = 'EMP-' + Date.now().toString().slice(-8);
+    const email = cleanText(b.email);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return res.status(400).json({ success: false, error: 'Enter a valid email address' });
+    }
+    const nationalId = cleanText(b.nationalId || b.idNumber);
+    const baseData = {
+      tenantId,
+      name,
+      firstName: firstName || null,
+      lastName: lastName || null,
+      idNumber: nationalId || 'N/A',
+      nationalId: nationalId || null,
+      kraPin: cleanText(b.kraPin) || null,
+      gender: cleanText(b.gender) || null,
+      dob: parseDate(b.dob, null),
+      phone: cleanText(b.phone),
+      email: email || null,
+      department: cleanText(b.department) || 'General',
+      designation: cleanText(b.designation) || 'Staff',
+      employmentType: cleanText(b.employmentType) || 'PERMANENT',
+      basicSalary: Number(b.basicSalary),
+      allowances: normalizeAllowances(b.allowances),
+      mpesaPhone: cleanText(b.mpesaPhone) || null,
+      paymentMode: cleanText(b.paymentMode) || 'MPESA',
+      joinDate: parseDate(b.joinDate, new Date()),
+      isActive: true
+    };
 
-    const firstName = b.firstName || '';
-    const lastName = b.lastName || '';
-    const name = b.name || `${firstName} ${lastName}`.trim();
-    const nationalId = b.nationalId || b.idNumber || '';
-    const emp = await prisma.employee.create({
-      data: {
-        tenantId,
-        employeeNo,
-        name,
-        firstName: firstName || null,
-        lastName: lastName || null,
-        idNumber: nationalId || 'N/A',
-        nationalId: nationalId || null,
-        kraPin: b.kraPin || null,
-        gender: b.gender || null,
-        dob: parseDate(b.dob, null),
-        phone: b.phone || '',
-        email: b.email || null,
-        department: b.department || 'General',
-        designation: b.designation || 'Staff',
-        employmentType: b.employmentType || 'PERMANENT',
-        basicSalary: Number(b.basicSalary),
-        allowances: normalizeAllowances(b.allowances),
-        mpesaPhone: b.mpesaPhone || null,
-        paymentMode: b.paymentMode || 'MPESA',
-        joinDate: parseDate(b.joinDate, new Date()),
-        isActive: true
+    const requestedNo = cleanText(b.employeeNo);
+    let emp = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const employeeNo = requestedNo || await nextEmployeeNo(tenantId);
+      try {
+        emp = await prisma.employee.create({ data: { ...baseData, employeeNo } });
+        break;
+      } catch (err) {
+        // Auto-generated number collided with a concurrent request: try the next one.
+        if (err.code === 'P2002' && !requestedNo && attempt < 4) continue;
+        throw err;
       }
-    });
+    }
     res.status(201).json({ success: true, data: emp });
   } catch (err) {
     if (err.code === 'P2002') return res.status(400).json({ success: false, error: 'Employee number already exists' });
@@ -310,11 +397,22 @@ router.patch('/employees/:id', async (req, res) => {
     if (b.gender !== undefined) data.gender = b.gender || null;
     if (b.dob !== undefined) data.dob = parseDate(b.dob, null);
     if (b.phone !== undefined) data.phone = b.phone || '';
-    if (b.email !== undefined) data.email = b.email || null;
+    if (b.email !== undefined) {
+      const email = cleanText(b.email);
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        return res.status(400).json({ success: false, error: 'Enter a valid email address' });
+      }
+      data.email = email || null;
+    }
     if (b.department !== undefined) data.department = b.department || 'General';
     if (b.designation !== undefined) data.designation = b.designation || 'Staff';
     if (b.employmentType !== undefined) data.employmentType = b.employmentType || 'PERMANENT';
-    if (b.basicSalary !== undefined) data.basicSalary = Number(b.basicSalary || 0);
+    if (b.basicSalary !== undefined) {
+      if (b.basicSalary === null || b.basicSalary === '' || !Number.isFinite(Number(b.basicSalary)) || Number(b.basicSalary) < 0) {
+        return res.status(400).json({ success: false, error: 'Valid basic salary is required' });
+      }
+      data.basicSalary = Number(b.basicSalary);
+    }
     if (b.allowances !== undefined) data.allowances = normalizeAllowances(b.allowances);
     if (b.mpesaPhone !== undefined) data.mpesaPhone = b.mpesaPhone || null;
     if (b.paymentMode !== undefined) data.paymentMode = b.paymentMode || 'MPESA';

@@ -10,14 +10,21 @@ const getMpesaToken = async () => {
 };
 
 exports.createLead = async (req, res) => {
-    const { name, phone, amount } = req.body;
-    
+    const { name, phone, amount } = req.body || {};
+
+    const cleanPhone = String(phone || '').trim();
+    if (!cleanPhone) return res.status(400).json({ success: false, error: 'Phone is required' });
+    const numericAmount = amount === undefined || amount === null || amount === '' ? 0 : Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+        return res.status(400).json({ success: false, error: 'Invalid amount' });
+    }
+
     // Logic: Standardize for 254...
-    const formattedPhone = phone.startsWith('0') ? '254' + phone.substring(1) : phone;
+    const formattedPhone = cleanPhone.startsWith('0') ? '254' + cleanPhone.substring(1) : cleanPhone.replace(/^\+/, '').replace(/^254/, '254');
 
     try {
         // If an amount is provided, trigger STK Push immediately
-        if (amount) {
+        if (numericAmount > 0) {
             const token = await getMpesaToken();
             const timestamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
             const password = Buffer.from(`${process.env.MPESA_SHORTCODE}${process.env.MPESA_PASSKEY}${timestamp}`).toString('base64');
@@ -27,13 +34,13 @@ exports.createLead = async (req, res) => {
                 Password: password,
                 Timestamp: timestamp,
                 TransactionType: "CustomerPayBillOnline",
-                Amount: amount,
+                Amount: Math.ceil(numericAmount),
                 PartyA: formattedPhone,
                 PartyB: process.env.MPESA_SHORTCODE,
                 PhoneNumber: formattedPhone,
-                CallBackURL: `${process.env.BASE_URL}/api/mpesa/callback`,
+                CallBackURL: `${process.env.API_URL || process.env.BASE_URL || ''}/api/mpesa/callback/stk`,
                 AccountReference: "BiasharaOS",
-                TransactionDesc: `Payment for ${name}`
+                TransactionDesc: `Payment for ${name || 'Customer'}`
             }, {
                 headers: { Authorization: `Bearer ${token}` }
             });

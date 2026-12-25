@@ -1,6 +1,6 @@
 import { useAuthStore } from '../../lib/store'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Routes, Route, NavLink, useNavigate } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useNavigate } from 'react-router-dom'
 import {
   ShoppingCart, Package, BarChart2, Settings, Plus, Minus, X, Search,
   Trash2, CreditCard, Smartphone, Banknote, Receipt, RefreshCw,
@@ -108,6 +108,12 @@ function POSTerminal() {
  
   const updateQty = (productId, qty) => {
     if (qty <= 0) { removeFromCart(productId); return }
+    const item = cart.find(i => i.productId === productId)
+    const max = item?.stock ?? 999
+    if (qty > max) {
+      toast.error('Max stock reached (' + max + ' ' + (item?.unit || 'pcs') + ')')
+      qty = max
+    }
     setCart(c => c.map(i => i.productId === productId ? { ...i, qty, subtotal: qty * i.unitPrice * (1 - i.discount/100) } : i))
   }
  
@@ -151,8 +157,12 @@ function POSTerminal() {
   // ── Checkout ──────────────────────────────────────────────────────────────
   const checkout = async () => {
     if (cart.length === 0) { toast.error('Cart is empty'); return }
-    if (paymentMethod === 'MPESA' && !customer?.phone && !customer) {
-      toast.error('Enter customer phone for M-Pesa payment')
+    if (paymentMethod === 'MPESA' && !customer) {
+      toast.error('Select a customer with a phone number for M-Pesa payment')
+      return
+    }
+    if (paymentMethod === 'CREDIT' && !customer) {
+      toast.error('Select a customer for credit sales')
       return
     }
     setProcessing(true)
@@ -377,7 +387,7 @@ function POSTerminal() {
                   </div>
                 )}
                 <div className="flex justify-between text-gray-500">
-                  <span>VAT (16%)</span>
+                  <span>VAT (included)</span>
                   <span>{formatKES(vatAmount)}</span>
                 </div>
                 <div className="flex justify-between font-bold text-base text-gray-900 pt-1 border-t border-gray-100">
@@ -503,7 +513,53 @@ function POSTerminal() {
 function ReceiptView({ receipt, onClose, onNewSale }) {
   // store imported at top
   const { tenant } = useAuthStore()
- 
+
+  const printReceipt = () => {
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const rows = (receipt.items || []).map(item => `
+      <tr>
+        <td>${esc(item.product?.name || item.productName)}<br><small>${item.qty} x ${esc(formatKES(item.unitPrice))}</small></td>
+        <td style="text-align:right;vertical-align:top">${esc(formatKES(item.subtotal))}</td>
+      </tr>`).join('')
+    const html = `<!doctype html><html><head><title>Receipt ${esc(receipt.receiptNo)}</title>
+      <style>
+        body{font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#111;margin:0;padding:16px;max-width:320px}
+        h2{text-align:center;margin:0 0 4px}
+        .muted{color:#555;text-align:center;margin:0}
+        hr{border:none;border-top:1px dashed #999;margin:10px 0}
+        table{width:100%;border-collapse:collapse}
+        td{padding:3px 0}
+        .totals td{padding:2px 0}
+        .total{font-weight:bold;font-size:15px;border-top:1px solid #111;padding-top:5px}
+        .right{text-align:right}
+      </style></head><body>
+      <h2>${esc(tenant?.name || 'BiasharaOS')}</h2>
+      ${tenant?.kraPin ? `<p class="muted">KRA PIN: ${esc(tenant.kraPin)}</p>` : ''}
+      <p class="muted">Receipt #${esc(receipt.receiptNo)}</p>
+      <p class="muted">${esc(formatDateTime(receipt.createdAt))}</p>
+      ${receipt.cashier?.name ? `<p class="muted">Served by: ${esc(receipt.cashier.name)}</p>` : ''}
+      <hr/>
+      <table>${rows}</table>
+      <hr/>
+      <table class="totals">
+        <tr><td>Subtotal</td><td class="right">${esc(formatKES(receipt.subtotal))}</td></tr>
+        ${receipt.discount > 0 ? `<tr><td>Discount</td><td class="right">-${esc(formatKES(receipt.discount))}</td></tr>` : ''}
+        <tr><td>VAT (included)</td><td class="right">${esc(formatKES(receipt.vatAmount))}</td></tr>
+        <tr class="total"><td>TOTAL</td><td class="right">${esc(formatKES(receipt.total))}</td></tr>
+        <tr><td>Payment</td><td class="right">${esc(receipt.paymentMethod)}</td></tr>
+      </table>
+      <hr/>
+      <p class="muted">Thank you for your business!</p>
+      <p class="muted">Powered by BiasharaOS</p>
+      </body></html>`
+    const win = window.open('', '_blank', 'width=380,height=640')
+    if (!win) { toast.error('Allow pop-ups to print receipts'); return }
+    win.document.write(html)
+    win.document.close()
+    win.focus()
+    setTimeout(() => { win.print(); win.close() }, 300)
+  }
+
   return (
     <div className="max-w-sm mx-auto">
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -520,6 +576,7 @@ function ReceiptView({ receipt, onClose, onNewSale }) {
             <p className="font-bold text-gray-900">{tenant?.name || 'BiasharaOS'}</p>
             {tenant?.kraPin && <p className="text-xs text-gray-500">KRA PIN: {tenant.kraPin}</p>}
             <p className="text-xs text-gray-500">{formatDateTime(receipt.createdAt)}</p>
+            {receipt.cashier?.name && <p className="text-xs text-gray-500">Served by: {receipt.cashier.name}</p>}
           </div>
  
           {/* Items */}
@@ -539,7 +596,7 @@ function ReceiptView({ receipt, onClose, onNewSale }) {
           <div className="border-t border-dashed border-gray-200 pt-3 space-y-1 text-sm">
             <div className="flex justify-between text-gray-600"><span>Subtotal</span><span>{formatKES(receipt.subtotal)}</span></div>
             {receipt.discount > 0 && <div className="flex justify-between text-green-600"><span>Discount</span><span>-{formatKES(receipt.discount)}</span></div>}
-            <div className="flex justify-between text-gray-600"><span>VAT (16%)</span><span>{formatKES(receipt.vatAmount)}</span></div>
+            <div className="flex justify-between text-gray-600"><span>VAT (included)</span><span>{formatKES(receipt.vatAmount)}</span></div>
             <div className="flex justify-between font-bold text-base text-gray-900 pt-1 border-t border-gray-200">
               <span>TOTAL</span><span className="text-blue-700">{formatKES(receipt.total)}</span>
             </div>
@@ -572,7 +629,7 @@ function ReceiptView({ receipt, onClose, onNewSale }) {
       </div>
  
       <div className="flex gap-3 mt-4">
-        <button onClick={onClose} className="btn-secondary flex-1 justify-center"><Printer size={14}/>Print</button>
+        <button onClick={printReceipt} className="btn-secondary flex-1 justify-center"><Printer size={14}/>Print</button>
         <button onClick={onNewSale} className="btn-primary flex-1 justify-center">New Sale →</button>
       </div>
     </div>
@@ -617,7 +674,7 @@ function ProductsPage() {
       setShowAdd(false); setEditing(null)
       setForm({ name:'', sku:'', barcode:'', category:'General', unit:'pcs', buyingPrice:'', sellingPrice:'', vatRate:'16', stock:'0', lowStockAt:'10', description:'' })
       load()
-    } catch (err) { toast.error(err.error || 'Failed') }
+    } catch (err) { toast.error(err.error || err.message || 'Failed to save product') }
   }
  
   const adjustStock = async (e) => {
@@ -634,7 +691,7 @@ function ProductsPage() {
  
   const openEdit = (p) => {
     setEditing(p)
-    setForm({ name:p.name, sku:p.sku||'', barcode:p.barcode||'', category:p.category||'General', unit:p.unit||'pcs', buyingPrice:p.buyingPrice||'', sellingPrice:p.sellingPrice||'', vatRate:p.vatRate||16, stock:p.stock||0, lowStockAt:p.lowStockAt||10, description:p.description||'' })
+    setForm({ name:p.name, sku:p.sku||'', barcode:p.barcode||'', category:p.category||'General', unit:p.unit||'pcs', buyingPrice:p.buyingPrice ?? '', sellingPrice:p.sellingPrice ?? '', vatRate:String(p.vatRate ?? 16), stock:p.stock ?? 0, lowStockAt:p.lowStockAt ?? 10, description:p.description||'' })
     setShowAdd(true)
   }
  
@@ -904,6 +961,7 @@ function SalesHistory() {
       let url = '/retail/sales?page='+page+'&limit='+LIMIT
       if (filter.from) url += '&from='+filter.from
       if (filter.to) url += '&to='+filter.to
+      if (filter.method) url += '&method='+filter.method
       const r = await api.get(url)
       setSales(r.data || [])
       setTotal(r.total || 0)
@@ -951,9 +1009,9 @@ function SalesHistory() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
           <input className="input pl-9" placeholder="Search receipt # or customer..." value={search} onChange={e=>setSearch(e.target.value)}/>
         </div>
-        <input type="date" className="input w-36" value={filter.from} onChange={e=>setFilter(f=>({...f,from:e.target.value}))} title="From date"/>
-        <input type="date" className="input w-36" value={filter.to} onChange={e=>setFilter(f=>({...f,to:e.target.value}))} title="To date"/>
-        <select className="select w-32" value={filter.method} onChange={e=>setFilter(f=>({...f,method:e.target.value}))}>
+        <input type="date" className="input w-36" value={filter.from} onChange={e=>{ setFilter(f=>({...f,from:e.target.value})); setPage(1) }} title="From date"/>
+        <input type="date" className="input w-36" value={filter.to} onChange={e=>{ setFilter(f=>({...f,to:e.target.value})); setPage(1) }} title="To date"/>
+        <select className="select w-32" value={filter.method} onChange={e=>{ setFilter(f=>({...f,method:e.target.value})); setPage(1) }}>
           <option value="">All Methods</option>
           {['CASH','MPESA','CARD','CREDIT'].map(m => <option key={m} value={m}>{m}</option>)}
         </select>
@@ -975,13 +1033,14 @@ function SalesHistory() {
               <div className="overflow-x-auto">
                 <table className="w-full table">
                   <thead><tr>
-                    {['Receipt #','Customer','Items','Method','Total','Time','Status',''].map(h => <th key={h}>{h}</th>)}
+                    {['Receipt #','Customer','Cashier','Items','Method','Total','Time','Status',''].map(h => <th key={h}>{h}</th>)}
                   </tr></thead>
                   <tbody>
                     {filtered.map(sale => (
                       <tr key={sale.id} onClick={() => setSelected(sale)} className={"cursor-pointer " + (selected?.id===sale.id ? 'bg-blue-50' : '')}>
                         <td><span className="font-mono text-xs font-semibold text-blue-700">{sale.receiptNo}</span></td>
                         <td>{sale.customerName || <span className="text-gray-400 italic">Walk-in</span>}</td>
+                        <td>{sale.cashier?.name || <span className="text-gray-400 italic">-</span>}</td>
                         <td>{sale.items?.length || 0}</td>
                         <td><span className={"badge " + (sale.paymentMethod==='MPESA'?'badge-green':sale.paymentMethod==='CASH'?'badge-gray':'badge-blue')}>{sale.paymentMethod}</span></td>
                         <td className="font-bold text-gray-900">{formatKES(sale.total)}</td>
@@ -1016,6 +1075,7 @@ function SalesHistory() {
             <div className="space-y-2 text-xs">
               <div className="flex justify-between"><span className="text-gray-500">Date</span><span>{formatDateTime(selected.createdAt)}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Customer</span><span>{selected.customerName || 'Walk-in'}</span></div>
+              <div className="flex justify-between"><span className="text-gray-500">Cashier</span><span>{selected.cashier?.name || '-'}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Payment</span><span>{selected.paymentMethod}</span></div>
               {selected.mpesaRef && <div className="flex justify-between"><span className="text-gray-500">M-Pesa Ref</span><span className="font-mono">{selected.mpesaRef}</span></div>}
             </div>
@@ -1157,18 +1217,26 @@ function RetailReports() {
 // MAIN EXPORT
 // ══════════════════════════════════════════════════════════════════════════════
 export default function RetailPage() {
+  const user = useAuthStore(s => s.user)
+  const isCashier = user?.role === 'CASHIER'
   return (
     <div>
       <div className="mb-4">
-        <h1 className="page-title">Retail & POS</h1>
-        <p className="page-subtitle">Point of sale, product management, sales history and reports</p>
+        <h1 className="page-title">{isCashier ? 'Point of Sale' : 'Retail & POS'}</h1>
+        <p className="page-subtitle">{isCashier ? 'Make sales and print receipts' : 'Point of sale, product management, sales history and reports'}</p>
       </div>
-      <RetailNav/>
+      {!isCashier && <RetailNav/>}
       <Routes>
         <Route index element={<POSTerminal/>}/>
-        <Route path="products" element={<ProductsPage/>}/>
-        <Route path="sales" element={<SalesHistory/>}/>
-        <Route path="reports" element={<RetailReports/>}/>
+        {isCashier ? (
+          <Route path="*" element={<Navigate to="/retail" replace/>}/>
+        ) : (
+          <>
+            <Route path="products" element={<ProductsPage/>}/>
+            <Route path="sales" element={<SalesHistory/>}/>
+            <Route path="reports" element={<RetailReports/>}/>
+          </>
+        )}
       </Routes>
     </div>
   )

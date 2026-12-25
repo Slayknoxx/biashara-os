@@ -122,6 +122,104 @@ Created the `no-school-module` branch, which removes the Schools module from the
 - The original module files and pre-removal versions of every modified file were copied to `E:\biashara-os-school-module-local\` (outside the repository, not committed or pushed), with a `README.md` explaining the layout and restore steps.
 - The full Schools module also remains available on the `main` branch.
 
+## Phase 7 — POS Cashier Accounts (Employee POS Access)
+
+Added POS-only user accounts so a business owner can give an employee a separate login to make sales from another computer while keeping all other modules admin-only.
+
+### Backend
+- Added `CASHIER` to the `UserRole` enum and linked `Sale.cashierId` to the user who made the sale.
+- Added `backend/src/routes/users.js` (`/api/users`): OWNER/MANAGER can list, create, edit, disable/enable and reset passwords for POS cashier logins under the same tenant.
+- Added role guards (`denyCashier`, `requireRoles`) and blocked POS users from dashboard, inventory, CRM, finance, payroll, rentals, reports, expenses, suppliers, invoices, subscription and profile endpoints.
+- POS cashiers can only call `GET /api/retail/products`, `POST /api/retail/sales` and `GET /api/customers`; product management, refunds, sales history and reports are blocked with `403`.
+- Login rejects disabled accounts.
+
+### Frontend
+- Login redirects POS cashiers directly to `/retail`.
+- Admin-only routes redirect POS cashiers back to the Point of Sale.
+- Sidebar shows only **Point of Sale** for cashiers, with no dashboard data, integrations, notifications or back-office links; cashiers can log out from the sidebar.
+- Retail page hides product management, sales history and reports tabs for cashiers.
+- Sales history (admin view) shows the cashier who made each sale.
+- Settings now has a **POS Users** tab for OWNER/MANAGER to create a cashier login, disable/enable it and reset its password.
+
+## Phase 8 — POS Module Audit & Fixes
+
+Audited the full Point of Sale module (products, POS terminal, sales history, refunds, reports) and fixed the following:
+
+### Product creation / SKU handling
+- SKU uniqueness is now scoped per business tenant instead of globally, so another business can no longer block a SKU. Deleted products no longer reserve their SKU forever.
+- Duplicate SKU checks are case-insensitive and trimmed; a clear message (`SKU "..." already exists in your product list`) is returned and shown in the UI.
+- POS product creation now records an `OPENING_STOCK` stock movement and validates/clamps numeric fields. Editing a product's stock records an adjustment movement.
+- Same SKU fixes applied to Inventory product create/update so both modules behave consistently.
+
+### Sales / refunds / cashier integrity
+- POS sales validate the payment method; a missing customer is rejected instead of silently creating a walk-in sale.
+- Credit sales require a customer and enforce the customer's credit limit.
+- Cashier sales use the product's shelf price server-side (a cashier cannot tamper with `unitPrice`); discounts are still supported.
+- Refunds now reverse customer totals and cancel any outstanding credit sale balance (marking it `WRITTEN_OFF`), in addition to restoring stock.
+- Sales history payment-method filter now sends the `method` parameter to the API and resets pagination when filters change.
+
+### POS terminal / UI
+- Cart quantity controls now enforce available stock before checkout.
+- Receipt **Print** now opens a print-ready receipt window instead of closing the receipt.
+- Receipts show the cashier who served the sale and use a non-hardcoded `VAT (included)` label.
+- Editing a 0% VAT or 0 stock/low-stock product no longer resets those values to defaults in POS or Inventory.
+- Product save errors surface the backend message instead of a generic "Failed".
+
+## Phase 9 — Employee Creation / Network Error Fix
+
+- Root cause of the reported "takes time then Network Error" when adding an employee: the API container takes ~30-40s to boot (Prisma generate + schema sync), while `start.bat` launched the frontend immediately. Requests sent during that window failed at the network level, and the UI showed axios's raw "Network Error" after the timeout.
+- `start.bat` now waits for `http://localhost:3001/health` (up to 90s) before starting Vite, and prints a clear status.
+- `frontend/src/lib/api.js` now maps network/timeout/proxy failures to clear, actionable messages, retries safe GET requests once after 1.5s on transient failures, and no longer leaks HTML error pages as error text.
+- Employee form: guards against double-submit, disables the submit button while saving, shows specific error messages/titles, and surfaces list-load errors with a Retry button instead of silently showing "No employees yet".
+- Backend `POST /api/payroll/employees`: trims inputs, validates salary and email, coerces allowance values to non-negative numbers, and generates the next `EMP-####` number from the highest existing number (with retry on concurrent number collisions) instead of `count + 1`.
+- Backend CORS now also allows localhost/LAN origins so the app can be used from another PC on the same network.
+- POS user create/password reset bcrypt cost reduced from 12 to 10 to cut POS user creation time (~1s → ~250ms) without weakening storage meaningfully.
+- Frontend build passes; API employee create/validation and browser UI add-employee flows verified. Test tenant/data cleaned up.
+
+## Phase 10 - Full Module Audit & Error Fixes
+
+Audited every backend module and fixed validation, tenant-scoping, status/state, crash and data-integrity issues. Verified with `node --check` on all backend JS, a rebuilt API container, a 139-check API smoke test across every module (all passing), and `npm run build` in `frontend/`.
+
+### Point of Sale (`routes/retail.js`)
+- Sales only look up active products, reject non-finite/non-positive quantities and prices, reduce VAT proportionally when a global discount is applied, and re-check/decrement stock atomically inside a transaction.
+- Stock adjustment validates type/qty against a whitelist and re-reads stock inside its transaction.
+- Sales history date filters are validated.
+
+### Customers & credit (`routes/customers.js`)
+- Statements, credit payments and credit summary are tenant-scoped; customer creation uses a field whitelist; credit limit, due date and payment amounts are validated.
+- Credit payments reject negatives, overpayment and payments on paid/written-off credit; STK requests guard missing/null config/phone and are wrapped in error handling.
+- Sales report `days` is clamped and tenant-scoped.
+
+### Inventory & suppliers (`routes/inventory.js`, `routes/suppliers.js`)
+- `lowStock=true` now filters before paginating so totals/pages match.
+- Stock adjustments validate type/qty in a transaction; supplier codes use max-based `SUP-####` with retry to avoid collisions.
+- Purchase order items validate qty/cost/tax/date and tenant ownership; receiving is blocked for `CANCELLED`/`RECEIVED` orders and increments tenant-checked stock with a `StockMovement`.
+- PATCH cannot bypass receiving by setting `RECEIVED` or edit received orders; `amountPaid` is validated.
+- Legacy suppliers module rewritten with try/catch, whitelisted fields, validated order items and tenant-scoped receiving.
+
+### Finance, expenses & reports
+- Period validation (`month` 1-12, `year`) for P&L/VAT in both finance and legacy expenses; VAT summary computed from actual per-product `vatRate` groups instead of hardcoded 16/116; fixed filing-period/deadline month indexing.
+- Account balances, expenses, tax rates and recurring days validated as finite/non-negative; create/patch use whitelists.
+- Reports routes wrapped in try/catch; `days` clamped; attendance clock validates action (`in`/`out`) and tenant-scoped employee/attendance.
+
+### Payroll & employees
+- Employee create/patch validate names, email format, salary and numeric allowances.
+- Payroll run bounds month/year and blocks regenerating an approved/paid run; approve blocks paid runs; disburse requires `APPROVED` with payslips, handles per-payslip failures, reports sent/failed/skipped and marks `PAID` only when all payslips are sent.
+- Attendance/employee routes scoped by tenant.
+
+### Rentals (`routes/rentals.js`, `modules/rentals/rentReminders.js`, frontend)
+- Full validation for properties (type whitelist, totalUnits), units (rent/deposit, duplicate unit number per property), leases (dates, active-lease conflicts, unit occupancy) and payments (month/year, non-negative amount, only active leases).
+- Defaulters now account for all unpaid months since the last paid month (`monthsOwed`, `totalOwed`); UI shows total owed and months, and Call is a `tel:` link.
+- Reminder job skips only when payments cover rent, counts only successful sends, and isolates per-lease errors.
+
+### CRM, invoices, auth & users
+- CRM customers/leads/invoices validate names, phone, amounts, VAT, `amountPaid`, dates and statuses; invoice numbering collisions return a friendly 400.
+- Legacy invoices validate items/totals/amountPaid/date/status and block mark-paid on cancelled invoices.
+- Login/register and employee/cashier email checks are case-insensitive and trimmed; login/profile no longer expose `mpesaPasskey`.
+- Removed the unreachable shadowed legacy `POST /api/mpesa/callback` route; real callbacks remain in `routes/mpesa.js`.
+- Fixed missing `crypto` import in legacy unmounted `routes/product.js`.
+- Dashboard low-stock count now counts all low-stock products (not just the first page); Africa's Talking helper coerces/validates phone numbers and detects failed sends; CRM M-Pesa STK controller guards missing phone and uses the correct callback URL; inventory controller returns proper error messages.
+
 ## Known Limitations / Follow-ups
 
 - Live M-Pesa STK push, rental/school STK and B2C disbursement require real Daraja credentials in `.env` (currently placeholders).

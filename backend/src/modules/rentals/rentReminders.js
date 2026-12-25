@@ -10,9 +10,14 @@ async function sendRentReminders() {
     const leases = await prisma.lease.findMany({ where: { status: 'ACTIVE' }, include: { unit: { include: { property: true } }, payments: { where: { month, year } } } });
     let sent = 0;
     for (const lease of leases) {
-      if (lease.payments.length > 0) continue;
-      await sendSMS({ tenantId: lease.unit.property.tenantId, to: lease.tenantPhone, message: templates.rentReminder(lease.tenantName.split(' ')[0], `${lease.unit.property.name} - ${lease.unit.unitNo}`, lease.rentAmount, due), module: 'rent' });
-      sent++;
+      const paid = lease.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      if (paid >= (Number(lease.rentAmount) || 0)) continue;
+      try {
+        const result = await sendSMS({ tenantId: lease.unit.property.tenantId, to: lease.tenantPhone, message: templates.rentReminder(String(lease.tenantName || 'Tenant').split(' ')[0], `${lease.unit.property.name} - ${lease.unit.unitNo}`, lease.rentAmount, due), module: 'rent' });
+        if (result?.success) sent++;
+      } catch (leaseErr) {
+        logger.error(`Rent reminder failed for lease ${lease.id}:`, leaseErr.message);
+      }
     }
     logger.info(`Rent reminders: ${sent} sent`);
   } catch (err) { logger.error('Rent reminder error:', err.message); }
